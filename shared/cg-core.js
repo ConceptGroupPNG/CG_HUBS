@@ -724,6 +724,82 @@
   };
 
   /* -----------------------------------------------------------------
+     Public holidays - ONE source of truth for every Hub: PSP HUB's
+     PSP_Public_Holidays list (on PSP HUB's site). Read only; add each
+     year's holidays in PSP HUB as usual.
+       Title = country (Papua New Guinea), Abbreviation = code (PNG),
+       Holiday / PH_Date (Graph may expose them as field_1 / field_2).
+     Never allowed to stop an app opening: if the list can't be read
+     (e.g. no access to PSP HUB's site), status() is "unavailable" and
+     every lookup simply finds no holidays.
+
+       await CG.holidays.load()            - once per visit (load(true) re-reads)
+       CG.holidays.on("2026-12-25", "PNG") - [{ date, name, code, country }]
+       CG.holidays.inRange(from, to, "PNG")
+     ----------------------------------------------------------------- */
+  const H = { list: [], status: "not-loaded", loading: null };
+  // PH_Date may arrive as "2026-12-25T00:00:00Z" (stored as local midnight
+  // PNG = 14:00 the day before in UTC), a plain "2026-12-25", or an Excel
+  // serial number. Always resolve to the PNG calendar date.
+  function holidayDate(raw) {
+    if (raw == null || raw === "") return "";
+    if (typeof raw === "number" || /^\d+(\.\d+)?$/.test(String(raw))) {
+      const d = new Date(Math.round((Number(raw) - 25569) * 86400000));
+      return isNaN(d) ? "" : `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
+    }
+    const s = String(raw);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+    const d = new Date(s);
+    return isNaN(d) ? "" : CG.date.ymd(d);
+  }
+  CG.holidays = {
+    LIST: "PSP_Public_Holidays",
+    DEFAULT_COUNTRY: "PNG",
+    parse(items) {
+      return (items || []).map(f => ({
+        date: holidayDate(f.PH_Date != null ? f.PH_Date : f.field_2),
+        name: String(f.Holiday || f.field_1 || "Public Holiday").trim(),
+        code: String(f.Abbreviation || "").trim().toUpperCase(),
+        country: String(f.Title || "").trim()
+      })).filter(h => h.date);
+    },
+    async load(force) {
+      if (H.status === "ok" && !force) return H.list;
+      if (H.loading && !force) return H.loading;
+      H.loading = (async () => {
+        try {
+          const psp = CG.app("psp");
+          const items = await CG.sp.items((psp && psp.site) || "/sites/PSP_Test", CG.holidays.LIST);
+          H.list = CG.holidays.parse(items);
+          H.status = "ok";
+        } catch (e) {
+          if (global.console) console.warn("PSP HUB public holidays not available - carrying on without them.", e);
+          H.list = []; H.status = "unavailable";
+        }
+        H.loading = null;
+        return H.list;
+      })();
+      return H.loading;
+    },
+    status: () => H.status,
+    all: () => H.list.slice(),
+    _set(list) { H.list = list || []; H.status = "ok"; },
+    matches(h, code) {
+      const c = String(code || CG.holidays.DEFAULT_COUNTRY).toUpperCase();
+      return h.code === c || (!h.code && c === CG.holidays.DEFAULT_COUNTRY);
+    },
+    on(dateStr, code) {
+      const d = String(dateStr || "").slice(0, 10);
+      return H.list.filter(h => h.date === d && CG.holidays.matches(h, code));
+    },
+    inRange(from, to, code) {
+      return H.list.filter(h => h.date >= from && h.date <= to && CG.holidays.matches(h, code))
+                   .sort((a, b) => a.date.localeCompare(b.date));
+    },
+    label: hs => (hs || []).map(h => h.name).join(" / ")
+  };
+
+  /* -----------------------------------------------------------------
      Telemetry for Mission Control
      -----------------------------------------------------------------
      One row per visit in CG_HubSessions (created when the app starts,
@@ -1022,7 +1098,7 @@
     _state: () => Object.assign({}, U)
   };
 
-  CG.VERSION = "1.9.1";
+  CG.VERSION = "1.10.0";
   global.CG = CG;
   // Run the phone check as soon as the page has a body.
   if (global.document && global.location) {

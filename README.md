@@ -45,6 +45,7 @@ Every app loads `shared/cg-config.js` then `shared/cg-core.js`, which provides o
 | `CG.graph` | Microsoft Graph calls with automatic retry after an expired token or when SharePoint is busy |
 | `CG.sp` | SharePoint lists: read every page, create, update, delete, and `save` (skips unknown columns) |
 | `CG.date` | Local-date helpers (never `toISOString()`) |
+| `CG.holidays` | Public holidays for every Hub, read from PSP HUB's `PSP_Public_Holidays` list (the one source of truth) |
 | `CG.appAllowed` | On / off / preview switches from `cg-config.js` |
 | `CG.telemetry` | Usage and error reporting to Mission Control (one row per visit, own rows only, 90 days) |
 
