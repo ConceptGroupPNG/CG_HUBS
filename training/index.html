@@ -132,6 +132,7 @@ tr:hover td{background:var(--g50)}
 .br{background:var(--red-l);color:#991b1b}
 .bb{background:var(--blue-l);color:#1e3a8a}
 .bp{background:var(--purple-l);color:#4c1d95}
+.bpu{background:#f5f3ff;color:#6d28d9;border:1px dashed var(--purple)}
 .bgr{background:var(--g100);color:var(--g500)}
 
 /* Progress */
@@ -194,6 +195,30 @@ select:focus{border-color:var(--teal)}
 .loading{display:flex;align-items:center;justify-content:center;padding:40px;color:var(--g500);gap:10px;font-size:13px}
 .spinner{width:20px;height:20px;border:2px solid var(--g200);border-top-color:var(--teal);border-radius:50%;animation:spin .7s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
+.btn.is-spinning{opacity:.75;cursor:progress}
+.btn.is-spinning .ti-refresh{display:inline-block;animation:spin .8s linear infinite}
+
+/* Public holidays (from PSP HUB) on calendars */
+.cal-hol{background:#fde68a;color:#92400e;border-radius:3px;padding:1px 4px;margin-bottom:2px;font-size:9.5px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cal-swatch{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+
+/* Course Planner */
+.planner-wrap{display:grid;grid-template-columns:270px 1fr;gap:18px;align-items:start}
+.planner-courses{position:sticky;top:12px;max-height:calc(100vh - 150px);display:flex;flex-direction:column}
+.planner-courses .pc-list{overflow-y:auto;padding:8px;display:flex;flex-direction:column;gap:6px}
+.pc-item{border:1px solid var(--g200);border-left:4px solid var(--purple);border-radius:6px;padding:7px 10px;background:#fff;cursor:grab;font-size:12px;user-select:none}
+.pc-item:hover{background:var(--purple-l)}
+.pc-item.selected{outline:2px solid var(--purple);background:var(--purple-l)}
+.pc-item .pc-name{font-weight:600;color:var(--g900)}
+.pc-item .pc-meta{color:var(--g500);font-size:11px;margin-top:2px}
+.pl-day{min-height:86px;background:#fff;border:1px solid var(--g200);border-radius:6px;padding:4px;font-size:11px;transition:background .1s}
+.pl-day.weekend{background:var(--g50)}
+.pl-day.holiday{background:#fffbeb;border-color:#fcd34d}
+.pl-day.today{background:var(--teal-l)}
+.pl-day.drop-over{background:var(--purple-l);border-color:var(--purple);border-style:dashed}
+.pl-day.pick-target{cursor:copy}
+.pl-run{color:#fff;border-radius:3px;padding:1px 4px;margin-bottom:2px;font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}
+.pl-run.tentative{background:repeating-linear-gradient(135deg,var(--purple-l),var(--purple-l) 5px,#ddd6fe 5px,#ddd6fe 10px);color:#5b21b6;border:1px dashed var(--purple);cursor:grab;font-weight:600}
 .empty-state{text-align:center;padding:40px 20px;color:var(--g500)}
 .empty-state i{font-size:36px;opacity:.3;display:block;margin-bottom:10px}
 .empty-state p{font-size:13px}
@@ -250,6 +275,7 @@ select:focus{border-color:var(--teal)}
       <div class="nav-section">Manage</div>
       <div class="nav-item" onclick="nav('courses')"><i class="ti ti-books"></i>Courses</div>
       <div class="nav-item" onclick="nav('runs')"><i class="ti ti-calendar-event"></i>Course Runs</div>
+      <div class="nav-item" onclick="nav('planner')"><i class="ti ti-calendar-plus"></i>Course Planner</div>
       <div class="nav-item" onclick="nav('organisations')"><i class="ti ti-building"></i>Organisations</div>
       <div class="nav-item" onclick="nav('attendees')"><i class="ti ti-users"></i>Attendees</div>
       <div class="nav-section">Finance</div>
@@ -283,7 +309,7 @@ select:focus{border-color:var(--teal)}
         <p id="page-sub">Training Year — Live data from SharePoint</p>
       </div>
       <div class="topbar-right">
-        <button class="btn btn-outline btn-sm" onclick="refreshPage()"><i class="ti ti-refresh"></i>Refresh</button>
+        <button class="btn btn-outline btn-sm" id="topbar-refresh-btn" onclick="refreshPage()"><i class="ti ti-refresh"></i>Refresh</button>
         <button class="btn btn-outline btn-sm" id="topbar-print-btn" onclick="printDashboard()"><i class="ti ti-printer"></i>Print</button>
         <button class="btn btn-primary btn-sm" id="topbar-add-btn" onclick="openAddModal()"><i class="ti ti-plus"></i><span id="topbar-add-label">Add</span></button>
       </div>
@@ -388,6 +414,25 @@ select:focus{border-color:var(--teal)}
             <tbody id="runs-tbody"></tbody></table>
           </div>
           <div id="runs-calendar-view" style="display:none;padding:18px"></div>
+        </div>
+      </div>
+
+      <!-- COURSE PLANNER - Tentative runs live only here until confirmed -->
+      <div id="page-planner" class="page">
+        <div class="planner-wrap">
+          <div class="card planner-courses">
+            <div class="card-header"><h2>Courses</h2><span style="font-size:11px;color:var(--g500)">Drag onto a day</span></div>
+            <div style="padding:10px 10px 0"><div class="search-wrap" style="width:100%"><i class="ti ti-search"></i><input type="text" id="planner-q" placeholder="Search courses..." oninput="renderPlannerCourses()" style="width:100%"></div></div>
+            <div class="pc-list" id="planner-course-list"><div class="loading"><div class="spinner"></div>Loading...</div></div>
+            <div style="padding:8px 12px 12px;font-size:11px;color:var(--g500);border-top:1px solid var(--g100)">Or click a course, then click a day. Tentative runs only appear here until you confirm them.</div>
+          </div>
+          <div class="card">
+            <div class="card-header">
+              <h2 id="planner-count">Course Planner</h2>
+              <label style="font-size:12px;color:var(--g700);display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="planner-show-existing" checked onchange="renderPlanner()"> Show existing course runs</label>
+            </div>
+            <div id="planner-calendar" style="padding:18px"><div class="loading"><div class="spinner"></div>Loading from SharePoint...</div></div>
+          </div>
         </div>
       </div>
 
@@ -974,6 +1019,38 @@ select:focus{border-color:var(--teal)}
   </div>
 </div>
 
+<div id="planner-modal" class="modal-overlay">
+  <div class="modal" style="max-width:560px">
+    <div class="modal-header">
+      <div class="modal-header-left">
+        <div class="modal-icon-badge" style="background:var(--purple)"><i class="ti ti-calendar-question" style="color:#fff"></i></div>
+        <div>
+          <h3 id="pm-title">Tentative Course Run</h3>
+          <div class="modal-subtitle">Tentative - only visible in the Course Planner</div>
+        </div>
+      </div>
+      <button class="modal-close" onclick="closePlannerModal()"><i class="ti ti-x"></i></button>
+    </div>
+    <div class="modal-body">
+      <div class="form-grid">
+        <div class="fg"><label><i class="ti ti-calendar"></i>Start Date</label><input type="date" id="pm-start" onchange="plannerModalStartChanged()"></div>
+        <div class="fg"><label><i class="ti ti-calendar-check"></i>End Date</label><input type="date" id="pm-end" onchange="plannerModalWarnings()"></div>
+        <div class="fg"><label><i class="ti ti-user-star"></i>Trainer</label><select id="pm-trainer"></select></div>
+        <div class="fg"><label><i class="ti ti-map-pin"></i>Venue</label><select id="pm-venue" onchange="plannerModalVenueChanged()"></select></div>
+        <div class="fg"><label><i class="ti ti-users"></i>Capacity</label><input type="number" id="pm-capacity" min="1"></div>
+      </div>
+      <div id="pm-warnings" style="margin-top:12px"></div>
+    </div>
+    <div class="modal-footer" style="justify-content:space-between">
+      <button class="btn btn-outline" style="color:var(--red)" onclick="plannerRemoveTentative()"><i class="ti ti-trash"></i>Remove</button>
+      <div style="display:flex;gap:8px">
+        <button class="btn btn-outline" id="pm-save-btn" onclick="plannerSaveTentative()"><i class="ti ti-device-floppy"></i>Save</button>
+        <button class="btn btn-primary" id="pm-confirm-btn" onclick="plannerConfirmTentative()"><i class="ti ti-circle-check"></i>Confirm as Course Run</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <div id="confirm-modal" class="modal-overlay">
   <div class="modal confirm-modal">
     <div class="confirm-body">
@@ -1132,6 +1209,9 @@ async function initApp(){
   document.getElementById('user-email').textContent = currentUser ? (currentUser.username||'') : '';
   try {
     await resolveSite();
+    // Public holidays from PSP HUB (the one source of truth) - in the
+    // background; never allowed to stop the Hub opening.
+    CG.holidays.load();
     // Fetch real display name from Graph in background
     fetchUserProfile();
     await loadDashboard();
@@ -1190,13 +1270,21 @@ async function resolveSite(){
   });
 }
 
-async function getItems(entity, query=''){
+// Tentative course runs (Status "Tentative") belong to the Course Planner
+// only - every other screen, report, roster and total must behave as if they
+// don't exist until they are confirmed. They are filtered out right here so
+// no caller can forget; only the planner asks for {includeTentative:true}.
+async function getItems(entity, query='', opts={}){
   const lid = listIds[entity];
   if(!lid){console.warn('List not found for',entity);return [];}
   const url = `/sites/${siteId}/lists/${lid}/items?expand=fields${query?'&'+query:''}`;
   const data = await graph(url);
-  return (data.value||[]).map(i=>({id:i.id,...i.fields}));
+  let items = (data.value||[]).map(i=>({id:i.id,...i.fields}));
+  if(entity==='runs' && !opts.includeTentative) items = items.filter(r=>!isTentativeRun(r));
+  return items;
 }
+const TENTATIVE_STATUS = 'Tentative';
+function isTentativeRun(r){ return String(r?.Status||'').trim().toLowerCase()==='tentative'; }
 
 async function createItem(entity, fields){
   const lid = listIds[entity];
@@ -1248,11 +1336,12 @@ function initials(n){
   return n.split(' ').map(x=>x[0]).slice(0,2).join('').toUpperCase();
 }
 function statusBadge(s){
-  const map={Paid:'bg',Partial:'ba',Pending:'br',Active:'bb',Completed:'bg',Scheduled:'bp',Postponed:'br',Registered:'bb',Attended:'ba','No-show':'br',Accepted:'bg','Converted to Invoice':'bb',Declined:'br',Expired:'bgr'};
+  const map={Paid:'bg',Partial:'ba',Pending:'br',Active:'bb',Completed:'bg',Scheduled:'bp',Postponed:'br',Tentative:'bpu',Registered:'bb',Attended:'ba','No-show':'br',Accepted:'bg','Converted to Invoice':'bb',Declined:'br',Expired:'bgr'};
   return `<span class="badge ${map[s]||'bgr'}">${s||'—'}</span>`;
 }
 // Compute a run's effective status based on dates, falling back to stored Status for Postponed
 function runStatus(r){
+  if(isTentativeRun(r)) return TENTATIVE_STATUS;
   if(r.Status==='Postponed') return 'Postponed';
   const today = new Date(); today.setHours(0,0,0,0);
   const end = new Date((r.EndDate||r.StartDate||'').substring(0,10));
@@ -1354,6 +1443,7 @@ const PAGE_CONFIG = {
   dashboard:     {title:'Dashboard',        sub:`${new Date().getFullYear()} Training Year — Live data from SharePoint`,                       addLabel:null},
   courses:       {title:'Courses',           sub:'Course catalogue — add, edit, delete courses',   addLabel:'Add Course'},
   runs:          {title:'Course Runs',       sub:'Scheduled and completed course runs',            addLabel:'Add Course Run'},
+  planner:       {title:'Course Planner',    sub:'Plan ahead - drag courses onto the calendar as Tentative runs, then confirm them', addLabel:null},
   organisations: {title:'Organisations',     sub:'Client organisations and contact details',       addLabel:'Add Organisation'},
   attendees:     {title:'Attendees',         sub:'Registered participants across all courses',     addLabel:'Add Attendee'},
   quotes:        {title:'Quotes',            sub:'Price quotes prior to invoicing',               addLabel:'Add Quote'},
@@ -1415,6 +1505,7 @@ async function loadPage(page){
     dashboard:     loadDashboard,
     courses:       loadCourses,
     runs:          loadRuns,
+    planner:       loadPlanner,
     organisations: loadOrgs,
     attendees:     loadAttendees,
     quotes:        loadQuotes,
@@ -1428,7 +1519,27 @@ async function loadPage(page){
   if(loaders[page]) await loaders[page]();
 }
 
-function refreshPage(){ loadPage(currentPage); if(currentPage==='dashboard') loadDashboard(); }
+// Topbar Refresh: re-reads the current page from SharePoint (and PSP HUB's
+// public holidays), spinning the button's icon until everything is back.
+// loadPage already loads the dashboard when that's the current page.
+let refreshInProgress = false;
+async function refreshPage(){
+  if(refreshInProgress) return;
+  refreshInProgress = true;
+  const btn = document.getElementById('topbar-refresh-btn');
+  if(btn){ btn.classList.add('is-spinning'); btn.disabled = true; }
+  try {
+    await Promise.all([ loadPage(currentPage), CG.holidays.load(true) ]);
+    // The holidays may have finished after the page drew - redraw what shows them.
+    if(currentPage==='runs' && runsViewMode==='calendar') renderRunsCalendar(calendarCurrentRuns);
+    if(currentPage==='planner') renderPlanner();
+  } catch(e){
+    toast('Refresh failed: '+e.message,'error');
+  } finally {
+    refreshInProgress = false;
+    if(btn){ btn.classList.remove('is-spinning'); btn.disabled = false; }
+  }
+}
 function openAddModal(){ openFormModal(currentPage, null); }
 
 // ============================================================
@@ -2058,6 +2169,25 @@ function parseLocalDate(dateStr){
   return new Date(parts[0], parts[1]-1, parts[2]);
 }
 
+// ── PUBLIC HOLIDAYS (read-only, from PSP HUB's PSP_Public_Holidays) ──
+// Concept Training Services runs courses in PNG, so PNG's holidays apply.
+const TRAINING_HOLIDAY_COUNTRY = 'PNG';
+function holidaysOn(y, m, d){
+  return CG.holidays.on(CG.date.ymd(new Date(y, m, d)), TRAINING_HOLIDAY_COUNTRY);
+}
+function holidayCellHtml(hols){
+  if(!hols.length) return '';
+  const name = escHtml(CG.holidays.label(hols));
+  return `<div class="cal-hol" title="Public holiday: ${name}"><i class="ti ti-confetti" style="font-size:10px"></i> ${name}</div>`;
+}
+function holidayLegendHtml(){
+  if(CG.holidays.status()==='unavailable'){
+    return `<span title="This account can't read PSP HUB's Public Holidays list"><i class="ti ti-alert-circle" style="font-size:12px;vertical-align:-1px"></i> Public holidays unavailable</span>`;
+  }
+  return `<span><span class="cal-swatch" style="background:#fde68a"></span>Public Holiday</span>`;
+}
+function escHtml(v){ return CG.esc(v); }
+
 function renderRunsCalendar(items, jumpToResults){
   const el = document.getElementById('runs-calendar-view');
   if(!el) return;
@@ -2146,8 +2276,11 @@ function renderRunsCalendar(items, jumpToResults){
   for(let day=1;day<=daysInMonth;day++){
     const runsToday = byDay[day]||[];
     const isToday = (new Date().getFullYear()===calendarYear && new Date().getMonth()===calendarMonth && new Date().getDate()===day);
-    html += `<div style="min-height:70px;background:${isToday?'var(--teal-l)':'#fff'};border:1px solid var(--g200);border-radius:6px;padding:4px;font-size:11px">
+    const hols = holidaysOn(calendarYear, calendarMonth, day);
+    const cellBg = isToday ? 'var(--teal-l)' : hols.length ? '#fffbeb' : '#fff';
+    html += `<div style="min-height:70px;background:${cellBg};border:1px solid ${hols.length?'#fcd34d':'var(--g200)'};border-radius:6px;padding:4px;font-size:11px">
       <div style="font-weight:600;color:${isToday?'var(--teal-d)':'var(--g700)'};margin-bottom:2px">${day}</div>
+      ${holidayCellHtml(hols)}
       ${runsToday.map(entry=>{
         const r = entry.run;
         const rDate=(r.StartDate||'').substring(0,10);
@@ -2168,9 +2301,390 @@ function renderRunsCalendar(items, jumpToResults){
     <span><span style="display:inline-block;width:10px;height:10px;background:#f59e0b;border-radius:2px;margin-right:4px"></span>In Progress</span>
     <span><span style="display:inline-block;width:10px;height:10px;background:#0e9f6e;border-radius:2px;margin-right:4px"></span>Completed</span>
     <span><span style="display:inline-block;width:10px;height:10px;background:#ef4444;border-radius:2px;margin-right:4px"></span>Postponed</span>
+    ${holidayLegendHtml()}
   </div>`;
 
   el.innerHTML = html;
+}
+
+
+// ── COURSE PLANNER ─────────────────────────────────────────────────────────
+// Courses on the left are dragged (or clicked, then a day clicked) onto the
+// calendar, creating a CG_CourseRuns record with Status "Tentative". Those
+// are hidden everywhere else (see getItems). Clicking a tentative run lets
+// you change its dates / trainer / venue, remove it, or Confirm it - which
+// sets Status to "Scheduled" so it becomes a real Course Run everywhere.
+let plannerMonth = new Date().getMonth();
+let plannerYear = new Date().getFullYear();
+let plannerRuns = [];            // every run, tentative included
+let plannerPickedCourse = null;  // click-to-place alternative to dragging
+let plannerEditingId = null;
+let plannerBusy = false;
+
+async function loadPlanner(){
+  try {
+    const [runs, courses, trainers, venues] = await Promise.all([
+      getItems('runs','$top=500',{includeTentative:true}),
+      getItems('courses','$top=500'),
+      cache.trainers ? Promise.resolve(cache.trainers) : getItems('trainers','$top=200'),
+      cache.venues ? Promise.resolve(cache.venues) : getItems('venues','$top=200'),
+      CG.holidays.load(),
+    ]);
+    plannerRuns = runs;
+    cache.runs = runs.filter(r=>!isTentativeRun(r));   // the rest of the Hub never sees tentatives
+    cache.courses = courses; cache.trainers = trainers; cache.venues = venues;
+    renderPlannerCourses();
+    renderPlanner();
+  } catch(e){ toast('Error loading the Course Planner: '+e.message,'error'); }
+}
+
+function plannerCourseName(c){ return (c.CourseName||c.Title||'').trim(); }
+function runCourseName(r){ return (r.Title||'').replace(/\s*\d{4}-\d{2}-\d{2}\s*$/,'').replace(/\s+/g,' ').trim(); }
+
+function renderPlannerCourses(){
+  const el = document.getElementById('planner-course-list');
+  if(!el) return;
+  const q = (document.getElementById('planner-q')?.value||'').toLowerCase().trim();
+  const courses = (cache.courses||[])
+    .filter(c=>plannerCourseName(c) && (!q || plannerCourseName(c).toLowerCase().includes(q) || String(c.Category||'').toLowerCase().includes(q)))
+    .sort((a,b)=>plannerCourseName(a).localeCompare(plannerCourseName(b)));
+  if(!courses.length){ el.innerHTML = '<div class="empty-state" style="padding:20px"><p>No courses found</p></div>'; return; }
+  const tentCount = {};
+  plannerRuns.filter(isTentativeRun).forEach(r=>{ const n=runCourseName(r).toLowerCase(); tentCount[n]=(tentCount[n]||0)+1; });
+  el.innerHTML = courses.map(c=>{
+    const dur = courseDuration(c);
+    const t = tentCount[plannerCourseName(c).toLowerCase()]||0;
+    const meta = [dur ? `${dur} day${dur===1?'':'s'}` : 'Duration not set', c.Category||'', t ? `${t} tentative` : ''].filter(Boolean).join(' · ');
+    return `<div class="pc-item${String(plannerPickedCourse)===String(c.id)?' selected':''}" draggable="true"
+        ondragstart="plannerDragStart(event,'course','${c.id}')" onclick="plannerPickCourse('${c.id}')" title="Drag onto a day, or click then click a day">
+      <div class="pc-name">${escHtml(plannerCourseName(c))}</div>
+      <div class="pc-meta">${escHtml(meta)}</div>
+    </div>`;
+  }).join('');
+}
+
+function plannerPickCourse(id){
+  plannerPickedCourse = String(plannerPickedCourse)===String(id) ? null : id;
+  renderPlannerCourses();
+  renderPlanner();
+}
+
+function changePlannerMonth(delta){
+  if(delta===0){ plannerMonth = new Date().getMonth(); plannerYear = new Date().getFullYear(); }
+  plannerMonth += delta;
+  if(plannerMonth<0){ plannerMonth=11; plannerYear--; }
+  if(plannerMonth>11){ plannerMonth=0; plannerYear++; }
+  renderPlanner();
+}
+
+// Runs falling on each day of the month. Same rule as the Course Runs
+// calendar: a weekend inside a multi-day run is a pause, not a training day.
+function plannerRunsByDay(runs, y, m){
+  const byDay = {};
+  const monthStart = new Date(y, m, 1), monthEnd = new Date(y, m+1, 0);
+  runs.forEach(r=>{
+    const start = parseLocalDate((r.StartDate||'').substring(0,10));
+    let end = parseLocalDate((r.EndDate||r.StartDate||'').substring(0,10));
+    if(isNaN(start)) return;
+    if(isNaN(end) || end<start) end = start;
+    if(end<monthStart || start>monthEnd) return;
+    const rawSpan = Math.round((end-start)/86400000)+1;
+    let weekdaySpan = 0;
+    for(let n=0;n<rawSpan;n++){ const d=new Date(start); d.setDate(d.getDate()+n); if(d.getDay()!==0 && d.getDay()!==6) weekdaySpan++; }
+    const hideWeekends = weekdaySpan>0 && weekdaySpan<rawSpan;
+    const totalDays = weekdaySpan>0 ? weekdaySpan : rawSpan;
+    let counter = 0;
+    for(let n=0;n<rawSpan;n++){
+      const d = new Date(start); d.setDate(d.getDate()+n);
+      const weekend = d.getDay()===0 || d.getDay()===6;
+      if(!weekend || !hideWeekends) counter++;
+      if(d.getFullYear()!==y || d.getMonth()!==m) continue;
+      if(weekend && hideWeekends) continue;
+      (byDay[d.getDate()] = byDay[d.getDate()]||[]).push({ run:r, dayNumber:counter, totalDays });
+    }
+  });
+  return byDay;
+}
+
+function renderPlanner(){
+  const el = document.getElementById('planner-calendar');
+  if(!el) return;
+  const showExisting = document.getElementById('planner-show-existing')?.checked !== false;
+  const runs = plannerRuns.filter(r=>showExisting || isTentativeRun(r));
+  const byDay = plannerRunsByDay(runs, plannerYear, plannerMonth);
+  const monthNames=['January','February','March','April','May','June','July','August','September','October','November','December'];
+  const startWeekday = new Date(plannerYear, plannerMonth, 1).getDay();
+  const daysInMonth = new Date(plannerYear, plannerMonth+1, 0).getDate();
+  const mFrom = CG.date.ymd(new Date(plannerYear, plannerMonth, 1)), mTo = CG.date.ymd(new Date(plannerYear, plannerMonth, daysInMonth));
+  const tentThisMonth = plannerRuns.filter(r=>isTentativeRun(r) && (r.StartDate||'').substring(0,10)<=mTo && (r.EndDate||r.StartDate||'').substring(0,10)>=mFrom).length;
+  const tentTotal = plannerRuns.filter(isTentativeRun).length;
+  document.getElementById('planner-count').textContent = `Course Planner (${tentTotal} tentative)`;
+  const picked = plannerPickedCourse ? (cache.courses||[]).find(c=>String(c.id)===String(plannerPickedCourse)) : null;
+  const today = new Date();
+
+  let html = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
+    <button class="btn-icon" onclick="changePlannerMonth(-1)" title="Previous month"><i class="ti ti-chevron-left"></i></button>
+    <div style="text-align:center">
+      <h3 style="font-size:16px">${monthNames[plannerMonth]} ${plannerYear}</h3>
+      <div style="font-size:11px;color:var(--g500)">${tentThisMonth} tentative this month</div>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center">
+      <button class="btn btn-outline" style="font-size:12px" onclick="changePlannerMonth(0)">Today</button>
+      <button class="btn-icon" onclick="changePlannerMonth(1)" title="Next month"><i class="ti ti-chevron-right"></i></button>
+    </div>
+  </div>
+  ${picked ? `<div style="background:var(--purple-l);color:#5b21b6;border-radius:6px;padding:7px 12px;font-size:12px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center">
+      <span><i class="ti ti-hand-click"></i> Click a day to place <strong>${escHtml(plannerCourseName(picked))}</strong></span>
+      <button class="btn btn-outline btn-sm" onclick="plannerPickCourse('${picked.id}')">Cancel</button></div>` : ''}
+  <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:4px;font-size:11px;color:var(--g500);font-weight:600;text-align:center;margin-bottom:6px">
+    <div>Sun</div><div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div>
+  </div>
+  <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:4px">`;
+  for(let i=0;i<startWeekday;i++) html += `<div style="min-height:86px;background:var(--g100);border-radius:6px"></div>`;
+  for(let day=1; day<=daysInMonth; day++){
+    const date = new Date(plannerYear, plannerMonth, day);
+    const ds = CG.date.ymd(date);
+    const hols = holidaysOn(plannerYear, plannerMonth, day);
+    const isToday = date.toDateString()===today.toDateString();
+    const cls = ['pl-day', isToday?'today':'', hols.length?'holiday':'', (date.getDay()===0||date.getDay()===6)?'weekend':'', picked?'pick-target':''].filter(Boolean).join(' ');
+    const entries = (byDay[day]||[]).slice().sort((a,b)=>(isTentativeRun(a.run)?1:0)-(isTentativeRun(b.run)?1:0));
+    html += `<div class="${cls}" data-date="${ds}" ondragover="plannerDragOver(event)" ondragleave="plannerDragLeave(event)" ondrop="plannerDrop(event)" onclick="plannerDayClick('${ds}')">
+      <div style="font-weight:600;color:${isToday?'var(--teal-d)':'var(--g700)'};margin-bottom:2px">${day}</div>
+      ${holidayCellHtml(hols)}
+      ${entries.map(entry=>{
+        const r = entry.run;
+        const name = runCourseName(r) || r.Title || 'Course';
+        const suffix = entry.totalDays>1 ? ` (${entry.dayNumber})` : '';
+        const full = escHtml(`${name}${entry.totalDays>1?` (Day ${entry.dayNumber} of ${entry.totalDays})`:''}${r.Trainer?' - '+r.Trainer:''}${r.Venue?' @ '+r.Venue:''}`);
+        if(isTentativeRun(r)){
+          return `<div class="pl-run tentative" draggable="true" title="Tentative: ${full} - drag to move, click to edit or confirm"
+            ondragstart="plannerDragStart(event,'run','${r.id}')" onclick="event.stopPropagation();openPlannerModal('${r.id}')"><i class="ti ti-help-circle" style="font-size:10px"></i> ${escHtml(name.substring(0, Math.max(4, 18-suffix.length)))+suffix}</div>`;
+        }
+        const st = runStatus(r);
+        const color = st==='Completed'?'#0e9f6e':st==='Postponed'?'#ef4444':st==='Active'?'#f59e0b':'#3b82f6';
+        return `<div class="pl-run" style="background:${color}" title="${st}: ${full}" onclick="event.stopPropagation();editRow('runs','${r.id}')">${escHtml(name.substring(0, Math.max(4, 20-suffix.length)))+suffix}</div>`;
+      }).join('')}
+    </div>`;
+  }
+  html += `</div>
+  <div style="display:flex;flex-wrap:wrap;gap:16px;margin-top:12px;font-size:12px;color:var(--g500)">
+    <span><span class="cal-swatch" style="background:repeating-linear-gradient(135deg,var(--purple-l),var(--purple-l) 3px,#c4b5fd 3px,#c4b5fd 6px);border:1px dashed var(--purple)"></span>Tentative</span>
+    <span><span class="cal-swatch" style="background:#3b82f6"></span>Scheduled</span>
+    <span><span class="cal-swatch" style="background:#f59e0b"></span>In Progress</span>
+    <span><span class="cal-swatch" style="background:#0e9f6e"></span>Completed</span>
+    <span><span class="cal-swatch" style="background:#ef4444"></span>Postponed</span>
+    ${holidayLegendHtml()}
+  </div>`;
+  el.innerHTML = html;
+}
+
+// ── Drag and drop ──
+function plannerDragStart(ev, kind, id){
+  ev.dataTransfer.setData('text/plain', `${kind}:${id}`);
+  ev.dataTransfer.effectAllowed = kind==='course' ? 'copy' : 'move';
+}
+function plannerDragOver(ev){
+  ev.preventDefault();
+  ev.currentTarget.classList.add('drop-over');
+}
+function plannerDragLeave(ev){
+  if(!ev.currentTarget.contains(ev.relatedTarget)) ev.currentTarget.classList.remove('drop-over');
+}
+async function plannerDrop(ev){
+  ev.preventDefault();
+  ev.currentTarget.classList.remove('drop-over');
+  const date = ev.currentTarget.dataset.date;
+  const [kind, id] = String(ev.dataTransfer.getData('text/plain')||'').split(':');
+  if(!date || !id) return;
+  if(kind==='course') await plannerCreateTentative(id, date);
+  if(kind==='run') await plannerMoveTentative(id, date);
+}
+async function plannerDayClick(date){
+  if(!plannerPickedCourse) return;
+  const id = plannerPickedCourse;
+  plannerPickedCourse = null;
+  renderPlannerCourses();
+  await plannerCreateTentative(id, date);
+}
+
+// ── Dates ──
+// A course starting on a weekend starts the Monday after instead.
+function plannerWorkingStart(dateStr){
+  let d = parseLocalDate(dateStr);
+  while(d.getDay()===0 || d.getDay()===6) d.setDate(d.getDate()+1);
+  return CG.date.ymd(d);
+}
+// End date for N training days from start, skipping weekends (the calendars
+// already treat a weekend inside a run as a pause, not a training day).
+function plannerEndDate(startStr, days){
+  const d = parseLocalDate(startStr);
+  let left = Math.max(1, +days||1) - 1, guard = 0;
+  while(left>0 && guard++<400){
+    d.setDate(d.getDate()+1);
+    if(d.getDay()!==0 && d.getDay()!==6) left--;
+  }
+  return CG.date.ymd(d);
+}
+function plannerTrainingDays(r){
+  const s = parseLocalDate((r.StartDate||'').substring(0,10));
+  const e = parseLocalDate((r.EndDate||r.StartDate||'').substring(0,10));
+  if(isNaN(s)) return 1;
+  let n = 0;
+  for(const d=new Date(s); d<=(isNaN(e)?s:e); d.setDate(d.getDate()+1)) if(d.getDay()!==0 && d.getDay()!==6) n++;
+  return Math.max(1, n);
+}
+function plannerHolidayNote(start, end){
+  const hols = CG.holidays.inRange(start, end, TRAINING_HOLIDAY_COUNTRY);
+  return hols.length ? hols.map(h=>`${h.name} (${fmtDateLong(h.date)})`).join(', ') : '';
+}
+
+// ── Create / move ──
+async function plannerCreateTentative(courseId, dropDate){
+  if(plannerBusy) return;
+  const course = (cache.courses||[]).find(c=>String(c.id)===String(courseId));
+  if(!course){ toast('Course not found - try refreshing the page','error'); return; }
+  const name = plannerCourseName(course);
+  const start = plannerWorkingStart(dropDate);
+  const days = courseDuration(course) || 1;
+  const end = plannerEndDate(start, days);
+  const fields = { Title:`${name} ${start}`, StartDate:start, EndDate:end, Capacity:7, Status:TENTATIVE_STATUS, Trainer:'', Venue:'' };
+  plannerBusy = true;
+  try {
+    const created = await createItem('runs', fields);
+    plannerRuns.push(Object.assign({ id: created.id }, fields, created.fields||{}));
+    renderPlannerCourses(); renderPlanner();
+    const moved = start!==dropDate ? ' (moved off the weekend)' : '';
+    toast(`Tentative: ${name}, ${fmtDateLong(start)}${days>1?' - '+fmtDateLong(end):''}${moved}`);
+    const hol = plannerHolidayNote(start, end);
+    if(hol) toast(`Heads up: this includes a public holiday - ${hol}`, 'error');
+  } catch(e){
+    toast('Could not add the tentative run: '+e.message,'error');
+  } finally { plannerBusy = false; }
+}
+
+async function plannerMoveTentative(runId, dropDate){
+  if(plannerBusy) return;
+  const r = plannerRuns.find(x=>String(x.id)===String(runId));
+  if(!r || !isTentativeRun(r)) return;
+  const start = plannerWorkingStart(dropDate);
+  if(start===(r.StartDate||'').substring(0,10)) return;
+  const end = plannerEndDate(start, plannerTrainingDays(r));
+  const fields = { StartDate:start, EndDate:end, Title:`${runCourseName(r)} ${start}` };
+  plannerBusy = true;
+  try {
+    await updateItem('runs', r.id, fields);
+    Object.assign(r, fields);
+    renderPlanner();
+    toast(`Moved to ${fmtDateLong(start)}`);
+    const hol = plannerHolidayNote(start, end);
+    if(hol) toast(`Heads up: this includes a public holiday - ${hol}`, 'error');
+  } catch(e){
+    toast('Could not move the tentative run: '+e.message,'error');
+  } finally { plannerBusy = false; }
+}
+
+// ── Edit / confirm / remove ──
+function openPlannerModal(runId){
+  const r = plannerRuns.find(x=>String(x.id)===String(runId));
+  if(!r) return;
+  plannerEditingId = r.id;
+  document.getElementById('pm-title').textContent = runCourseName(r) || 'Tentative Course Run';
+  document.getElementById('pm-start').value = (r.StartDate||'').substring(0,10);
+  document.getElementById('pm-end').value = (r.EndDate||r.StartDate||'').substring(0,10);
+  document.getElementById('pm-capacity').value = +r.Capacity || 7;
+  const tName = t => (t.FullName||t.TrainerName||t.Title||'').trim();
+  const vName = v => (v.Title||v.VenueName||'').trim();
+  const opt = (val, label, cur) => `<option value="${escHtml(val)}"${val===cur?' selected':''}>${escHtml(label)}</option>`;
+  const trainers = (cache.trainers||[]).map(tName).filter(Boolean).sort();
+  if(r.Trainer && !trainers.includes(r.Trainer)) trainers.unshift(r.Trainer);
+  document.getElementById('pm-trainer').innerHTML = opt('', '— Not decided —', r.Trainer||'') + trainers.map(n=>opt(n,n,r.Trainer||'')).join('');
+  const venues = (cache.venues||[]).map(v=>({ val:vName(v), label:(v.VenueName||v.Title||'').trim() })).filter(v=>v.val).sort((a,b)=>a.label.localeCompare(b.label));
+  if(r.Venue && !venues.some(v=>v.val===r.Venue)) venues.unshift({ val:r.Venue, label:r.Venue });
+  document.getElementById('pm-venue').innerHTML = opt('', '— Not decided —', r.Venue||'') + venues.map(v=>opt(v.val,v.label,r.Venue||'')).join('');
+  plannerModalWarnings();
+  document.getElementById('planner-modal').classList.add('open');
+}
+function closePlannerModal(){
+  document.getElementById('planner-modal').classList.remove('open');
+  plannerEditingId = null;
+}
+function plannerModalStartChanged(){
+  const r = plannerRuns.find(x=>String(x.id)===String(plannerEditingId));
+  const start = document.getElementById('pm-start').value;
+  if(r && start) document.getElementById('pm-end').value = plannerEndDate(start, plannerTrainingDays(r));
+  plannerModalWarnings();
+}
+function plannerModalVenueChanged(){
+  const val = document.getElementById('pm-venue').value;
+  const v = (cache.venues||[]).find(x=>(x.Title||x.VenueName||'').trim()===val);
+  if(v && +v.Capacity) document.getElementById('pm-capacity').value = +v.Capacity;
+}
+function plannerModalWarnings(){
+  const start = document.getElementById('pm-start').value, end = document.getElementById('pm-end').value;
+  const out = [];
+  if(start && end && end<start) out.push('The End Date is before the Start Date.');
+  if(start && end && end>=start){
+    const hol = plannerHolidayNote(start, end);
+    if(hol) out.push(`Includes a public holiday: ${escHtml(hol)}`);
+    const s = parseLocalDate(start), e = parseLocalDate(end);
+    if(s.getDay()===0 || s.getDay()===6) out.push('Starts on a weekend.');
+    if(e.getDay()===0 || e.getDay()===6) out.push('Ends on a weekend.');
+  }
+  document.getElementById('pm-warnings').innerHTML = out.map(t=>
+    `<div style="color:#92400e;background:#fef3c7;border:1px solid #f59e0b;border-radius:6px;padding:6px 10px;font-size:12px;margin-bottom:6px"><i class="ti ti-alert-triangle"></i> ${t}</div>`).join('');
+}
+function plannerModalFields(){
+  const r = plannerRuns.find(x=>String(x.id)===String(plannerEditingId));
+  const start = document.getElementById('pm-start').value, end = document.getElementById('pm-end').value;
+  if(!r) throw new Error('Tentative run not found - try refreshing the page');
+  if(!start || !end) throw new Error('Please enter a Start Date and End Date');
+  if(end<start) throw new Error('The End Date is before the Start Date');
+  return { r, fields: {
+    StartDate:start, EndDate:end, Title:`${runCourseName(r)} ${start}`,
+    Trainer:document.getElementById('pm-trainer').value, Venue:document.getElementById('pm-venue').value,
+    Capacity:+document.getElementById('pm-capacity').value || 7,
+  }};
+}
+async function plannerSaveTentative(){
+  let r, fields;
+  try { ({ r, fields } = plannerModalFields()); } catch(e){ toast(e.message,'error'); return; }
+  const btn = document.getElementById('pm-save-btn'); btn.disabled = true;
+  try {
+    await updateItem('runs', r.id, fields);
+    Object.assign(r, fields);
+    closePlannerModal(); renderPlanner();
+    toast('Tentative run saved');
+  } catch(e){ toast('Save failed: '+e.message,'error'); }
+  finally { btn.disabled = false; }
+}
+async function plannerConfirmTentative(){
+  let r, fields;
+  try { ({ r, fields } = plannerModalFields()); } catch(e){ toast(e.message,'error'); return; }
+  const ok = await CG.confirm(`Confirm ${runCourseName(r)} (${fmtDateLong(fields.StartDate)}${fields.EndDate!==fields.StartDate?' - '+fmtDateLong(fields.EndDate):''}) as a Course Run?\n\nIt will then appear in Course Runs, the Dashboard, rosters and reports like any other run.`,
+    { title:'Confirm Course Run', okLabel:'Confirm' });
+  if(!ok) return;
+  const btn = document.getElementById('pm-confirm-btn'); btn.disabled = true;
+  try {
+    fields.Status = 'Scheduled';
+    await updateItem('runs', r.id, fields);
+    Object.assign(r, fields);
+    cache.runs = plannerRuns.filter(x=>!isTentativeRun(x));
+    closePlannerModal(); renderPlannerCourses(); renderPlanner();
+    toast(`${runCourseName(r)} confirmed as a Course Run`);
+  } catch(e){ toast('Confirm failed: '+e.message,'error'); }
+  finally { btn.disabled = false; }
+}
+async function plannerRemoveTentative(){
+  const r = plannerRuns.find(x=>String(x.id)===String(plannerEditingId));
+  if(!r) return;
+  const ok = await CG.confirm(`Remove the tentative ${runCourseName(r)} on ${fmtDateLong((r.StartDate||'').substring(0,10))}?`, { title:'Remove tentative run', okLabel:'Remove', danger:true });
+  if(!ok) return;
+  try {
+    await deleteItem('runs', r.id);
+    plannerRuns = plannerRuns.filter(x=>x!==r);
+    closePlannerModal(); renderPlannerCourses(); renderPlanner();
+    toast('Tentative run removed');
+  } catch(e){ toast('Remove failed: '+e.message,'error'); }
 }
 
 let courseSortState = {key:null, dir:1};
@@ -3209,6 +3723,16 @@ function checkRunDateRangeWeekend(startDate, endDate){
       : `${weekendDates.slice(0,3).join(', ')} +${weekendDates.length-3} more`;
     toast(`Heads up: this course's scheduled period includes a weekend - ${list}`, 'error');
   }
+  checkRunDateRangeHoliday(startDate, endDate);
+}
+
+// Same idea for PNG public holidays (from PSP HUB).
+function checkRunDateRangeHoliday(startDate, endDate){
+  const hols = CG.holidays.inRange(CG.date.ymd(startDate), CG.date.ymd(endDate), TRAINING_HOLIDAY_COUNTRY);
+  if(hols.length){
+    const list = hols.map(h=>`${h.name} (${fmtDateLong(h.date)})`).join(', ');
+    toast(`Heads up: this course's scheduled period includes a public holiday - ${list}`, 'error');
+  }
 }
 
 function courseDuration(c){
@@ -3265,7 +3789,7 @@ function clearFilters(entity){
   filterTable(entity);
 }
 
-function filterTable(entity){
+function filterTable(entity, opts={}){
   const qEl = document.getElementById(SEARCH_IDS[entity]||entity.substring(0,3)+'-q');
   const q = (qEl||{value:''}).value.toLowerCase();
   let items = cache[entity]||[];
@@ -3341,7 +3865,7 @@ function filterTable(entity){
       || (document.getElementById('runs-course')||{}).value
       || (document.getElementById('runs-from')||{}).value
       || (document.getElementById('runs-to')||{}).value;
-    renderRunsCalendar(items, !!hasActiveFilter);
+    renderRunsCalendar(items, !!hasActiveFilter && !opts.keepMonth);
   }
 }
 
@@ -3363,7 +3887,11 @@ async function loadRuns(){
       sel.innerHTML = '<option value="">All courses</option>';
       (cache.courses||[]).forEach(c=>{ const o=document.createElement('option');o.value=c.id;o.textContent=c.CourseName||c.Title;sel.appendChild(o); });
     }
-    renderRuns(items);
+    // Re-apply the current search/filters/sort, which also redraws the
+    // calendar when that view is showing (it used to redraw the table only,
+    // so Refresh appeared to do nothing on the calendar).
+    await CG.holidays.load();
+    filterTable('runs', {keepMonth:true});
   } catch(e){ toast('Error loading runs: '+e.message,'error'); }
 }
 
@@ -7715,8 +8243,10 @@ function printRunsCalendar(){
   for(let day=1;day<=daysInMonth;day++){
     if(dayCount>0 && dayCount%7===0) cells += `</tr><tr>`;
     const runsToday = byDay[day]||[];
-    cells += `<td>
+    const hols = holidaysOn(calendarYear, calendarMonth, day);
+    cells += `<td${hols.length?' class="hol-day"':''}>
       <div class="day-num">${day}</div>
+      ${hols.length?`<div class="hol">${escHtml(CG.holidays.label(hols))}</div>`:''}
       ${runsToday.map(entry=>{
         const r = entry.run;
         const rDate=(r.StartDate||'').substring(0,10);
@@ -7758,6 +8288,9 @@ function printRunsCalendar(){
     .legend i.completed{background-color:#0e9f6e!important}
     .legend i.postponed{background-color:#ef4444!important}
     .legend i.active{background-color:#f59e0b!important}
+    td.hol-day{background-color:#fffbeb!important}
+    .hol{border-radius:3px;padding:2px 5px;margin-bottom:2px;font-size:10px;font-weight:700;background-color:#fde68a!important;color:#92400e!important;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+    .legend i.holiday{background-color:#fde68a!important}
     @media print{
       button{display:none}
       .run{-webkit-print-color-adjust:exact;print-color-adjust:exact}
@@ -7775,6 +8308,7 @@ function printRunsCalendar(){
     <span><i class="active"></i>In Progress</span>
     <span><i class="completed"></i>Completed</span>
     <span><i class="postponed"></i>Postponed</span>
+    <span><i class="holiday"></i>Public Holiday</span>
   </div>
   <p style="margin-top:30px;font-size:11px;color:#999">Printed: ${new Date().toLocaleDateString('en-AU',{day:'2-digit',month:'short',year:'numeric'})}</p>
   <button onclick="window.print()" style="margin-top:16px;padding:8px 20px;background:#0e9f6e;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:13px">🖨 Print</button>

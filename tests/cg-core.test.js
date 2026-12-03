@@ -362,3 +362,28 @@ test("idToken() returns the sign-in token, renewing it when it is about to expir
   assert.equal(await t.CG.auth.idToken(), "id-renewed");
   assert.ok(t.calls.forceRefresh >= 1);
 });
+
+test("CG.holidays reads PSP HUB's list shape and looks holidays up by country and date", async () => {
+  const { CG } = load();
+  const list = CG.holidays.parse([
+    { Title: "Papua New Guinea", Abbreviation: "PNG", Holiday: "Christmas Day", PH_Date: "2026-12-25" },
+    { Title: "Fiji", Abbreviation: "FIJI", field_1: "Christmas Day", field_2: "2026-12-25" },
+    { Title: "Papua New Guinea", Abbreviation: "png", Holiday: "Boxing Day", PH_Date: 46382 },  // Excel serial for 2026-12-26
+    { Title: "Papua New Guinea", Abbreviation: "PNG", Holiday: "No date" }
+  ]);
+  assert.equal(list.length, 3);
+  CG.holidays._set(list);
+  assert.deepEqual(CG.holidays.on("2026-12-25", "PNG").map(h => h.name), ["Christmas Day"]);
+  assert.equal(CG.holidays.on("2026-12-25").length, 1, "PNG is the default country");
+  assert.equal(CG.holidays.on("2026-12-25", "FIJI")[0].code, "FIJI");
+  assert.equal(CG.holidays.on("2026-12-26", "PNG")[0].name, "Boxing Day");
+  assert.equal(CG.holidays.inRange("2026-12-01", "2026-12-31", "PNG").length, 2);
+  assert.equal(CG.holidays.on("2026-12-24", "PNG").length, 0);
+});
+
+test("CG.holidays.load() never throws when PSP HUB's list can't be read", async () => {
+  const { CG } = load({ fetchQueue: [] });
+  const out = await CG.holidays.load();
+  assert.deepEqual(Array.from(out), []);
+  assert.equal(CG.holidays.status(), "unavailable");
+});
