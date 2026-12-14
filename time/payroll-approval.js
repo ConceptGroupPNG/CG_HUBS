@@ -20,6 +20,11 @@
      longer be changed in CG Time, and it cannot be re-opened (corrections
      go into the next period).
 
+   Paid By (CG_Employees.PaidBy): "Hours" (blank counts as Hours) or
+   "Salary". Salaried Employees still have their time recorded for
+   attendance, but their hours are ignored for pay: they are left out
+   of the Payroll CSV and out of what an approval covers.
+
    One CG_PayrollApprovals row per Pay Period + Pay Group, Title
    "<period key>|<Pay Group>" (e.g. "2026-25|CS").
 
@@ -34,6 +39,15 @@
 
   const up = s => String(s == null ? "" : s).trim().toUpperCase();
   const low = s => String(s == null ? "" : s).trim().toLowerCase();
+
+  // How an Employee is paid (CG_Employees.PaidBy). Anything other than
+  // "Salary" - including blank, for everyone set up before this column
+  // existed - counts as Hours, so nobody drops out of the CSV by accident.
+  const PAID_BY = { HOURS: "Hours", SALARY: "Salary" };
+  function paidBy(fields) {
+    return low((fields || {}).PaidBy) === "salary" ? PAID_BY.SALARY : PAID_BY.HOURS;
+  }
+  function isSalaried(fields) { return paidBy(fields) === PAID_BY.SALARY; }
 
   // "a@x.com; B@x.com, c@x.com" -> ["a@x.com", "b@x.com", "c@x.com"]
   function parseApprovers(text) {
@@ -160,7 +174,7 @@
   }
 
   const api = {
-    LIST, STATUS, parseApprovers, formatApprovers, isApprover, recordTitle, findRecord,
+    LIST, STATUS, PAID_BY, paidBy, isSalaried, parseApprovers, formatApprovers, isApprover, recordTitle, findRecord,
     fingerprint, status, closedButDiffers, canDownload, closeBlockReason, closedEmployees,
     lockFor, stamp, displayStamp,
   };

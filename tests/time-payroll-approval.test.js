@@ -97,3 +97,14 @@ test("stamps are local text, shown dd-mm-yyyy", () => {
   assert.equal(A.displayStamp("2026-12-04 09:05"), "04-12-2026 09:05");
   assert.equal(A.displayStamp(""), "");
 });
+
+test("Paid By: only an explicit Salary is salaried; blank or anything else is Hours", () => {
+  assert.equal(A.paidBy({ PaidBy: "Salary" }), "Salary");
+  assert.equal(A.paidBy({ PaidBy: " salary " }), "Salary");
+  assert.equal(A.paidBy({ PaidBy: "Hours" }), "Hours");
+  assert.equal(A.paidBy({}), "Hours", "Employees set up before the column existed stay on Hours");
+  assert.equal(A.paidBy({ PaidBy: null }), "Hours");
+  assert.equal(A.paidBy(null), "Hours");
+  assert.equal(A.isSalaried({ PaidBy: "Salary" }), true);
+  assert.equal(A.isSalaried({ PaidBy: "" }), false);
+});
