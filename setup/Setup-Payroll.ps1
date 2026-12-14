@@ -113,7 +113,9 @@ else { $g = New-PnPGroup -Title $AdminGroup -Description "Can see and change eve
 Note "Include YOURSELF - once a Pay Group's lists are locked, only these people, its Pay Master and approvers can open them."
 $admins = Read-Host "Email addresses to ADD to $AdminGroup, separated by ; (or just press Enter to skip)"
 foreach ($e in ($admins -split "[;, ]+" | Where-Object { $_ -match "@" })) {
-    try { Add-PnPGroupMember -Group $AdminGroup -EmailAddress $e.Trim() | Out-Null; Ok "  $e" }
+    # By sign-in name: -EmailAddress fails for some accounts with
+    # "The type of data at position ... is different than the one expected".
+    try { Add-PnPGroupMember -Group $AdminGroup -LoginName "i:0#.f|membership|$($e.Trim().ToLower())" | Out-Null; Ok "  $e" }
     catch { Write-Host "  !!  Couldn't add $e - $($_.Exception.Message)" -ForegroundColor Red }
 }
 $g = Get-PnPGroup -Identity $AdminGroup
@@ -157,7 +159,7 @@ function Lock-List($listName, $people) {
     foreach ($id in $others) { $list.RoleAssignments.GetByPrincipalId($id).DeleteObject() }
     if ($others.Count) { $ctx.ExecuteQuery() }
     foreach ($e in $people) {
-        try { Set-PnPListPermission -Identity $listName -User $e -AddRole "Contribute" | Out-Null; Note "  $e" }
+        try { Set-PnPListPermission -Identity $listName -User "i:0#.f|membership|$e" -AddRole "Contribute" | Out-Null; Note "  $e" }
         catch { Write-Host "  !!  Couldn't give $e access - $($_.Exception.Message)" -ForegroundColor Red }
     }
 }
