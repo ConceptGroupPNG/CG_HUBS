@@ -49,6 +49,19 @@
   }
   function isSalaried(fields) { return paidBy(fields) === PAID_BY.SALARY; }
 
+  // Employee#s used by more than one Employee (ignoring case and spaces).
+  // Two Employees sharing a number would both pick up that number's time
+  // records - paying the same hours twice - so a Pay Group with one can't
+  // be approved. employees: SharePoint items ({ fields: { EmployeeNumber } }).
+  function duplicateNumbers(employees) {
+    const seen = {};
+    (employees || []).forEach(e => {
+      const n = up(((e || {}).fields || {}).EmployeeNumber);
+      if (n) seen[n] = (seen[n] || 0) + 1;
+    });
+    return Object.keys(seen).filter(n => seen[n] > 1).sort();
+  }
+
   // "a@x.com; B@x.com, c@x.com" -> ["a@x.com", "b@x.com", "c@x.com"]
   function parseApprovers(text) {
     return String(text == null ? "" : text)
@@ -174,7 +187,7 @@
   }
 
   const api = {
-    LIST, STATUS, PAID_BY, paidBy, isSalaried, parseApprovers, formatApprovers, isApprover, recordTitle, findRecord,
+    LIST, STATUS, PAID_BY, paidBy, isSalaried, duplicateNumbers, parseApprovers, formatApprovers, isApprover, recordTitle, findRecord,
     fingerprint, status, closedButDiffers, canDownload, closeBlockReason, closedEmployees,
     lockFor, stamp, displayStamp,
   };

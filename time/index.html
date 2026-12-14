@@ -686,6 +686,7 @@
 
     <div class="nav-group">Employee Time</div>
     <div class="nav-item" data-view="employees"><span class="ic">&#128100;</span>Employees</div>
+    <div class="nav-item" data-view="payroll"><span class="ic">&#128176;</span>Payroll</div>
     <div class="nav-item" data-view="settings"><span class="ic">&#9881;</span>Settings</div>
 
     <div class="nav-group">Report</div>
@@ -852,6 +853,8 @@
 
     <div class="view" id="view-employees"></div>
 
+    <div class="view" id="view-payroll"></div>
+
     <div class="view" id="view-time-entries"></div>
 
     <div class="view" id="view-timesheets"></div>
@@ -953,6 +956,7 @@ document.getElementById("signoutBtn").addEventListener("click", ()=>{
 const VIEW_TITLES = {
   "dashboard": "Dashboard",
   "employees": "Employees",
+  "payroll": "Payroll",
   "settings": "Settings",
   "time-entries": "Time Entries",
   "timesheets": "Timesheets",
@@ -961,6 +965,7 @@ const VIEW_TITLES = {
 };
 const VIEW_RENDERERS = {
   "employees": renderEmployeesHub,
+  "payroll": renderPayrollHub,
   "settings": renderSettingsHub,
   "time-entries": renderTimeEntriesView,
   "timesheets": renderTimesheetsView,
@@ -980,6 +985,7 @@ document.querySelectorAll(".nav-item[data-view]").forEach(item => {
     if(viewName !== currentNavView){
       if(currentNavView === "employees") resetEmployeesTabFilters(employeesActiveTab);
       else if(currentNavView === "settings") resetEmployeesTabFilters(settingsActiveTab);
+      else if(currentNavView === "payroll") resetEmployeesTabFilters(payrollActiveTab);
       else if(currentNavView === "timesheets") resetTimesheetsTabFilters(tsActiveTab);
     }
     currentNavView = viewName;
@@ -2880,6 +2886,9 @@ function payGroupCountryOptionsHtml(selected){
   return opts.map(([code, name]) => `<option value="${esc(code)}" ${code===sel?"selected":""}>${esc(name)} (${esc(code)})</option>`).join("");
 }
 function payGroupSaveError(err){
+  if(/Field 'PayMaster' is not recognized/i.test(err && err.message || "")){
+    return "the CG_PayGroups list has no PayMaster column yet. Add a column named PayMaster (Multiple lines of text, plain text) to CG_PayGroups, then try again.";
+  }
   if(/Field 'Country' is not recognized/i.test(err && err.message || "")){
     return "the CG_PayGroups list has no Country column yet. Add a column named Country (Single line of text) to CG_PayGroups, then try again.";
   }
@@ -2894,7 +2903,7 @@ function payGroupSaveError(err){
    DRW = Driftwood) — used on Employees and carried through to the
    Payroll export, never interpreted further by CG Time itself.
    ============================================================ */
-const PG_ROW_COLS = "1fr 1.7fr 1.3fr 2.4fr .8fr .9fr";
+const PG_ROW_COLS = "1fr 1.6fr 1.2fr 2.2fr 2fr .8fr .9fr";
 function renderPayGroupsTab(){
   const container = document.getElementById("empTabContent");
   const sorted = allPayGroups.slice().sort((a,b)=>(a.fields.Title||"").localeCompare(b.fields.Title||""));
@@ -2907,6 +2916,7 @@ function renderPayGroupsTab(){
         <div>${esc(f.Label||"—")}</div>
         <div><select class="pg-country" data-pg-id="${esc(g.id)}" title="Which country's public holidays apply to this Pay Group's Employees">${payGroupCountryOptionsHtml(f.Country)}</select></div>
         <div><input type="text" class="pg-approvers" data-pg-id="${esc(g.id)}" value="${esc(PayrollApproval.formatApprovers(f.Approvers))}" placeholder="name@concept.com.pg; …" title="Who may approve this Pay Group's timesheets, download its Payroll CSV and close its Pay Period — email addresses, separated by ; or ," style="width:100%;box-sizing:border-box;font-size:12px;padding:5px 7px;border:1px solid var(--hairline);border-radius:6px;"></div>
+        <div><input type="text" class="pg-paymaster" data-pg-id="${esc(g.id)}" value="${esc(PayrollApproval.formatApprovers(f.PayMaster))}" placeholder="name@concept.com.pg" title="Who prepares this Pay Group's payroll (email address) — usually not one of its approvers" style="width:100%;box-sizing:border-box;font-size:12px;padding:5px 7px;border:1px solid var(--hairline);border-radius:6px;">${payMasterOverlap(f) ? `<div style="font-size:10.5px;color:var(--status-warning);margin-top:3px;" title="The same person both prepares and approves this Pay Group's payroll. Allowed, but two different people is safer.">&#9888; also an approver</div>` : ""}</div>
         <div class="res-active ${active?"yes":"no"}">${active?"Active":"Inactive"}</div>
         <div><button class="admin-toggle ${active?"deactivate":"activate"}" data-toggle-id="${esc(g.id)}" data-next="${active?"false":"true"}">${active?"Deactivate":"Activate"}</button></div>
       </div>
@@ -2915,10 +2925,10 @@ function renderPayGroupsTab(){
   container.innerHTML = `
     <div class="panel" style="margin-bottom:16px;">
       <h3><span>&#127970;</span>Pay Groups</h3>
-      <div class="panel-sub">The legal entities Employees are paid under &mdash; e.g. IVA (Ivalisa Investment), CS (Concept Software), DRW (Driftwood). Add a row here whenever a new Pay Group is needed; no code change required. Writes straight to CG_PayGroups. Country decides which public holidays (from PSP HUB) apply to the Pay Group's Employees &mdash; blank means Papua New Guinea; changing it saves straight away. Payroll approvers (email addresses) are the only people who can approve the Pay Group's timesheets on the Payroll tab, download its Payroll CSV and close its Pay Period; changes save when you leave the box.</div>
+      <div class="panel-sub">The legal entities Employees are paid under &mdash; e.g. IVA (Ivalisa Investment), CS (Concept Software), DRW (Driftwood). Add a row here whenever a new Pay Group is needed; no code change required. Writes straight to CG_PayGroups. Country decides which public holidays (from PSP HUB) apply to the Pay Group's Employees &mdash; blank means Papua New Guinea; changing it saves straight away. Payroll approvers (email addresses) are the only people who can approve the Pay Group's timesheets on Payroll &rarr; Hours, download its Payroll CSV and close its Pay Period. The Pay Master (email address) prepares the Pay Group's payroll &mdash; usually a different person from the approvers. Changes save when you leave the box.</div>
     </div>
     <div class="res-table-wrap" style="margin-bottom:16px;">
-      <div class="admin-row head" style="grid-template-columns:${PG_ROW_COLS};"><div>Code</div><div>Label</div><div>Country (holidays)</div><div>Payroll approvers</div><div>Status</div><div></div></div>
+      <div class="admin-row head" style="grid-template-columns:${PG_ROW_COLS};"><div>Code</div><div>Label</div><div>Country (holidays)</div><div>Payroll approvers</div><div>Pay Master</div><div>Status</div><div></div></div>
       ${rows || `<div style="padding:16px 18px;font-size:12px;color:var(--ink-muted);">No Pay Groups on file yet in CG_PayGroups &mdash; add the first one below (e.g. IVA).</div>`}
     </div>
     <div class="panel">
@@ -2942,6 +2952,9 @@ function renderPayGroupsTab(){
   });
   container.querySelectorAll(".pg-approvers[data-pg-id]").forEach(inp => {
     inp.addEventListener("change", () => savePayGroupApprovers(inp.getAttribute("data-pg-id"), inp.value));
+  });
+  container.querySelectorAll(".pg-paymaster[data-pg-id]").forEach(inp => {
+    inp.addEventListener("change", () => savePayGroupPayMaster(inp.getAttribute("data-pg-id"), inp.value));
   });
   document.getElementById("pgAddBtn").addEventListener("click", addPayGroup);
 }
@@ -2980,6 +2993,34 @@ async function savePayGroupApprovers(itemId, text){
       ? "the CG_PayGroups list has no Approvers column yet. Run setup/Setup-PayrollApprovals.ps1 (see the pull request), then try again."
       : err.message;
     reportRowMsg(document.getElementById("pgAddMsg"), `Couldn't save the approvers — ${msg}`, true);
+  }
+}
+
+// Pay Master (CG_PayGroups.PayMaster): who prepares the Pay Group's
+// payroll — email address(es), same format as Approvers. Usually a
+// different person from the approvers; CG Time allows the same person
+// but flags it.
+function payMasterOverlap(f){
+  const approvers = PayrollApproval.parseApprovers(f.Approvers);
+  return PayrollApproval.parseApprovers(f.PayMaster).some(e => approvers.includes(e));
+}
+async function savePayGroupPayMaster(itemId, text){
+  const raw = String(text||"").trim();
+  const tidy = PayrollApproval.formatApprovers(raw);
+  if(raw && !tidy){
+    renderPayGroupsTab();
+    reportRowMsg(document.getElementById("pgAddMsg"), "The Pay Master must be an email address, e.g. name@concept.com.pg", true);
+    return;
+  }
+  try{
+    await graphUpdateItem("CG_PayGroups", itemId, { PayMaster: tidy });
+    allPayGroups = await fetchAllListItems("CG_PayGroups");
+    renderPayGroupsTab();
+    reportRowMsg(document.getElementById("pgAddMsg"), tidy ? "Pay Master saved." : "Pay Master cleared.", false);
+  }catch(err){
+    console.error(err);
+    renderPayGroupsTab();
+    reportRowMsg(document.getElementById("pgAddMsg"), `Couldn't save the Pay Master — ${payGroupSaveError(err)}`, true);
   }
 }
 
@@ -3880,7 +3921,7 @@ async function generateNextPayPeriod(){
    (the payroll calendar, formerly its own Admin screen). Same
    tab-bar delegation pattern as Timesheets/Exceptions.
    ============================================================ */
-let employeesActiveTab = "employees"; // "employees" | "time-entry" | "payroll" | "calendar"
+let employeesActiveTab = "employees"; // a key from EMPLOYEES_TABS
 
 // Filters set on a Tab shouldn't linger once you leave it — each Tab
 // comes back to its own sensible default (often just "", which the
@@ -3894,7 +3935,7 @@ const EMPLOYEES_TAB_FILTER_RESETS = {
   "daily-report": () => { dailyReportFilters = { workDate: "" }; },
   "attendance": () => { attFilters = { periodKey: "" }; },
   "time-exceptions": () => { timeExFilters = { periodKey: "all" }; timeExTypeFilter = "all"; },
-  "payroll": () => { payFilters = { periodKey: "", payGroup: "" }; },
+  "hours": () => { payFilters = { periodKey: "", payGroup: "" }; },
   "locations": () => { locFilters = { employeeSearch: "" }; editingLocationId = null; confirmDeleteLocationId = null; },
 };
 function resetEmployeesTabFilters(tabKey){
@@ -3909,8 +3950,21 @@ const EMPLOYEES_TABS = [
   { key: "daily-report", label: "Daily Report", render: () => renderDailyReportTab() },
   { key: "attendance", label: "Attendance", render: () => renderAttendanceTab() },
   { key: "time-exceptions", label: "Time Exceptions", render: () => renderTimeExceptionsTab() },
-  { key: "payroll", label: "Payroll", render: () => renderEmployeePayrollTab() },
 ];
+
+// Payroll (sidebar, between Employees and Settings): one Tab per step of
+// a pay run. Hours is the former Employees -> Payroll tab, unchanged
+// (approval, Payroll CSV, Close Pay Period). The other Tabs are being
+// built and say what they will do. Like Settings, these draw into
+// #empTabContent, so only one of the three pages holds it at a time.
+const PAYROLL_TABS = [
+  { key: "entries", label: "Entries", render: () => renderPayrollComingSoonTab("entries") },
+  { key: "hours", label: "Hours", render: () => renderEmployeePayrollTab() },
+  { key: "results", label: "Results", render: () => renderPayrollComingSoonTab("results") },
+  { key: "bank-file", label: "Bank File", render: () => renderPayrollComingSoonTab("bank-file") },
+  { key: "payslips", label: "Payslips", render: () => renderPayrollComingSoonTab("payslips") },
+];
+let payrollActiveTab = "hours";
 
 // Settings (sidebar, under Employee Time): the set-up Tabs moved off the
 // Employees page. They draw into #empTabContent like every Employees Tab,
@@ -3924,8 +3978,16 @@ const SETTINGS_TABS = [
 ];
 let settingsActiveTab = "shifts";
 
+// The Employees, Payroll and Settings pages each hold #empTabContent
+// while open, so opening one empties the other two.
+function clearOtherTabPages(keepId){
+  ["view-employees", "view-payroll", "view-settings"].forEach(id => {
+    if(id !== keepId){ const el = document.getElementById(id); if(el) el.innerHTML = ""; }
+  });
+}
+
 function renderSettingsHub(){
-  document.getElementById("view-employees").innerHTML = "";
+  clearOtherTabPages("view-settings");
   const container = document.getElementById("view-settings");
   container.innerHTML = `
     <div class="subtabs">
@@ -3957,8 +4019,47 @@ function renderHubsResourcesView(){
   if(hubsResActiveTab === "hubs") renderHubsView(); else renderResourcesView();
 }
 
+function renderPayrollHub(){
+  clearOtherTabPages("view-payroll");
+  const container = document.getElementById("view-payroll");
+  container.innerHTML = `
+    <div class="subtabs">
+      ${PAYROLL_TABS.map(t => `<button class="subtab ${payrollActiveTab===t.key?'active':''}" data-pay-tab="${t.key}">${esc(t.label)}</button>`).join("")}
+    </div>
+    <div id="empTabContent"></div>
+  `;
+  container.querySelectorAll("[data-pay-tab]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const nextTab = btn.getAttribute("data-pay-tab");
+      if(nextTab !== payrollActiveTab) resetEmployeesTabFilters(payrollActiveTab);
+      payrollActiveTab = nextTab;
+      renderPayrollHub();
+    });
+  });
+  const active = PAYROLL_TABS.find(t => t.key === payrollActiveTab) || PAYROLL_TABS[1];
+  active.render();
+}
+
+// What each Payroll Tab still being built will do.
+const PAYROLL_COMING_SOON = {
+  "entries": { icon: "&#9998;", title: "Entries", text: "This pay's one-off items: overtime approvals, one-off allowances and deductions, leave taken, loan advances and extra repayments. Standing pay details (salary, tax, super, bank, recurring allowances and deductions, loans) will be kept per Employee." },
+  "results": { icon: "&#128202;", title: "Results", text: "The calculated pay for each Employee, updating as you make changes: gross, deductions, super, tax and nett, with totals for the Pay Group, the change from last pay, and warnings to check before approving." },
+  "bank-file": { icon: "&#127974;", title: "Bank File", text: "The Westpac QuickPay file for the Pay Group, ready to send, with the pre-filled lodgement form, and a cash list with the note-and-coin breakdown for anyone paid in cash." },
+  "payslips": { icon: "&#9993;", title: "Payslips", text: "Each Employee's payslip as a password-protected PDF, emailed from the payslips mailbox once the pay is approved. The Pay Period is closed after they've gone out." },
+};
+function renderPayrollComingSoonTab(key){
+  const c = PAYROLL_COMING_SOON[key];
+  document.getElementById("empTabContent").innerHTML = `
+    <div class="panel">
+      <h3><span>${c.icon}</span>${esc(c.title)} <span class="badge" style="margin-left:8px;">Coming soon</span></h3>
+      <div class="panel-sub">${esc(c.text)}</div>
+      <div class="pay-note" style="margin-top:10px;">Until then, use the <b>Hours</b> tab: approve each Pay Group's hours, download the Payroll CSV and close the Pay Period, the same as before.</div>
+    </div>
+  `;
+}
+
 function renderEmployeesHub(){
-  document.getElementById("view-settings").innerHTML = "";
+  clearOtherTabPages("view-employees");
   const container = document.getElementById("view-employees");
   container.innerHTML = `
     <div class="subtabs">
@@ -4079,6 +4180,7 @@ function shiftOptionsHtml(selected, blankLabel){
 
 function renderEmployeesTab(){
   const container = document.getElementById("empTabContent");
+  const dupNums = PayrollApproval.duplicateNumbers(allEmployees);
   const sorted = allEmployees.slice().sort((a,b)=>(a.fields.Title||"").localeCompare(b.fields.Title||""));
   const rows = sorted.map(e => {
     const f = e.fields;
@@ -4123,6 +4225,7 @@ function renderEmployeesTab(){
     <div class="panel" style="margin-bottom:16px;">
       <h3><span>&#128100;</span>Employees</h3>
       <div class="panel-sub">Internal Employees, distinct from Consulting Resources &mdash; a function entirely of CG Time. Writes straight to CG_Employees.${allPayGroups.length===0 ? ' No Pay Groups on file yet — add one from the Pay Groups tab first.' : ''} Click a row to edit it.</div>
+      ${dupNums.length ? `<div class="pay-note warn" style="margin-top:8px;">&#9888; Employee # used more than once: <b>${esc(dupNums.join(", "))}</b>. Each Employee needs their own number &mdash; otherwise both pick up the same time records and are paid the same hours twice. Fix it in the CG_Employees list (Employee # can't be changed here); until then the Pay Group can't be approved on the Payroll tab.</div>` : ""}
     </div>
     <div class="res-table-wrap" style="margin-bottom:16px;">
       <div class="admin-row head" style="grid-template-columns:${EMP_ROW_COLS};"><div>Employee #</div><div>Name</div><div>Email</div><div>Pay Group</div><div>Job Assignment(s)</div><div>Default Shift</div><div>T&amp;A Method</div><div>Paid By</div><div>Status</div><div></div></div>
@@ -4245,7 +4348,7 @@ async function addEmployee(){
     reportRowMsg(msgEl, "Employee # and Name are required.", true);
     return;
   }
-  if(allEmployees.some(e => (e.fields.EmployeeNumber||"").toLowerCase() === num.toLowerCase())){
+  if(allEmployees.some(e => String(e.fields.EmployeeNumber||"").trim().toLowerCase() === num.toLowerCase())){
     reportRowMsg(msgEl, `Employee # "${num}" already exists.`, true);
     return;
   }
@@ -6056,7 +6159,9 @@ function payrollGroupState(period, code){
   const status = PayrollApproval.status(record, fp);
   const pgItem = payGroupItem(code);
   return {
-    code, rows, salaried, grandTotal, fingerprint: fp, record, status, pgItem,
+    code, rows, salaried, grandTotal, fingerprint: fp,
+    // Employee#s shared by two Employees in this Pay Group: blocks approval.
+    duplicates: PayrollApproval.duplicateNumbers(rows.concat(salaried).map(r => r.employee)), record, status, pgItem,
     approvers: PayrollApproval.parseApprovers(pgItem ? pgItem.fields.Approvers : ""),
     isApprover: PayrollApproval.isApprover(pgItem, currentUserEmail()),
     closedButDiffers: PayrollApproval.closedButDiffers(record, fp),
@@ -6191,6 +6296,9 @@ function payrollGroupPanelHtml(period, s, setupMissing){
     if(s.closedButDiffers) notes.push(`<span class="pay-note warn">&#9888; The hours on file no longer match what was approved and closed (${esc(Number(f.ApprovedHours||0).toFixed(2))} hours then, ${s.grandTotal.toFixed(2)} now). This can only come from outside CG Time — most likely a late punch from the biometric device. Check before downloading again; the CSV uses today's figures.</span>`);
   }
 
+  if(s.duplicates.length && s.status !== "Closed"){
+    notes.push(`<span class="pay-note warn">&#9888; Employee # used by more than one Employee in ${esc(s.code)}: <b>${esc(s.duplicates.join(", "))}</b>. Their hours would be counted twice, so this Pay Group can't be approved until it's fixed in the CG_Employees list.</span>`);
+  }
   if(!setupMissing && s.status !== "Closed"){
     if(!s.approvers.length){
       notes.push(`<span class="pay-note warn">No payroll approvers are set for ${esc(s.code)} — add them on the Pay Groups tab.</span>`);
@@ -6198,7 +6306,7 @@ function payrollGroupPanelHtml(period, s, setupMissing){
       notes.push(`<span class="pay-note">Only ${esc(s.code)}'s approvers can approve or close: ${esc(s.approvers.join(", "))}.</span>`);
     }else{
       if(s.status === "Pending" || s.status === "Changed"){
-        buttons += `<button class="admin-submit" id="payApproveBtn"${(s.rows.length || s.salaried.length) ? "" : " disabled"}>&#10003; Approve ${esc(s.code)} timesheets</button>`;
+        buttons += `<button class="admin-submit" id="payApproveBtn"${((s.rows.length || s.salaried.length) && !s.duplicates.length) ? "" : " disabled"}>&#10003; Approve ${esc(s.code)} timesheets</button>`;
       }
       if(s.status === "Approved"){
         const why = PayrollApproval.closeBlockReason(s.status, period, todayStr());
@@ -6265,6 +6373,7 @@ async function approvePayGroup(period, code){
     const s = payrollGroupState(period, code);
     if(!s.isApprover){ reportRowMsg(msgEl, `Only ${code}'s approvers can approve.`, true); return; }
     if(s.status === "Closed"){ renderEmployeePayrollBody(); return; }
+    if(s.duplicates.length){ reportRowMsg(msgEl, `Can't approve — Employee # ${s.duplicates.join(", ")} is used by more than one Employee. Fix it in the CG_Employees list first.`, true); return; }
     const ok = await cgConfirm(
       `Approve ${code}'s timesheets for ${periodLabel(period)}?\n\n` +
       `${s.rows.length} employee${s.rows.length===1?"":"s"} · ${s.grandTotal.toFixed(2)} hours to pay.` +

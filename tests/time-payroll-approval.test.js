@@ -108,3 +108,10 @@ test("Paid By: only an explicit Salary is salaried; blank or anything else is Ho
   assert.equal(A.isSalaried({ PaidBy: "Salary" }), true);
   assert.equal(A.isSalaried({ PaidBy: "" }), false);
 });
+
+test("duplicate Employee#s are found, ignoring case and spaces", () => {
+  const E = n => ({ fields: { EmployeeNumber: n } });
+  assert.deepEqual(A.duplicateNumbers([E("CS0001"), E(" cs0001 "), E("CS0002"), E(""), E(null)]), ["CS0001"]);
+  assert.deepEqual(A.duplicateNumbers([E("CS0001"), E("CS0002")]), []);
+  assert.deepEqual(A.duplicateNumbers(null), []);
+});
