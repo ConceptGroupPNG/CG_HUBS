@@ -263,6 +263,9 @@
         row.errors.push("This Employee is inactive in CG Time - reactivate them on the Employees tab first.");
       }
       if (!row.period) row.errors.push("No Pay Period covers this date - add it on the Calendar tab first.");
+      else if (ctx.isLocked && ctx.isLocked(row)) {
+        row.errors.push("This Pay Period is closed for this Employee's Pay Group - its timesheets can't be changed. Put corrections in the next period.");
+      }
       if (row.errors.length) { row.action = "error"; counts.error++; return row; }
 
       if (row.employee && row.name && row.employee.fields.Title &&

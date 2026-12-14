@@ -133,3 +133,15 @@ test("plan: no Pay Period, inactive Employee, duplicates and name differences", 
   assert.match(p.rows[2].errors[0], /No Pay Period/);
   assert.match(p.rows[3].errors[0], /inactive/);
 });
+
+test("plan: days in a closed Pay Period are refused", () => {
+  const parsed = I.parseSheet([HEAD,
+    ["CSW0002", "", "Other Person", D, T(8, 0), T(16, 0)],
+    ["CSW0003", "", "Third Person", D, T(8, 0), T(16, 0)],
+  ]);
+  const employees = [emp("CSW0002", "Other Person"), emp("CSW0003", "Third Person")];
+  const p = I.plan(parsed, ctx({ employees, isLocked: row => row.employeeNumber === "CSW0002" }));
+  assert.equal(p.rows[0].action, "error");
+  assert.match(p.rows[0].errors[0], /closed/);
+  assert.equal(p.rows[1].action, "create");
+});

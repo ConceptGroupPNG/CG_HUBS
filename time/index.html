@@ -11,6 +11,7 @@
 <script src="../shared/cg-config.js"></script>
 <script src="../shared/cg-core.js"></script>
 <script src="timesheet-import.js"></script>
+<script src="payroll-approval.js"></script>
 <script>
   // Phone view (Nov 2026): on a phone CG Time shows just the two Dashboard
   // tabs, in a one-column layout. Set here, before the page is drawn.
@@ -235,6 +236,25 @@
   }
   .badge.open{color:var(--status-warning);}
   .badge.resolved{color:var(--status-good);}
+  /* Payroll approval status (per Pay Period + Pay Group) */
+  .badge.pay-pending{color:var(--ink-muted);}
+  .badge.pay-approved{color:var(--status-good);}
+  .badge.pay-changed{color:var(--status-warning);}
+  .badge.pay-closed{color:var(--brass-deep);background:var(--brass-wash);}
+  .pay-pg-row{cursor:pointer;}
+  .pay-pg-row:hover{background:var(--surface-card-2);}
+  .pay-pg-row.selected{background:var(--surface-card-2);box-shadow:inset 3px 0 0 var(--brass-light);}
+  .pay-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:12px;}
+  .pay-note{font-size:11.5px;color:var(--ink-muted);}
+  .pay-note.warn{color:var(--status-warning);}
+  .pay-danger{background:color-mix(in srgb, var(--status-critical) 12%, transparent);color:var(--status-critical);}
+  .pay-danger:hover{background:var(--status-critical);color:#fff;}
+  .print-btn:disabled, .admin-submit:disabled{opacity:.45;cursor:not-allowed;}
+  .lock-tag{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:6px;font-size:10px;font-weight:700;
+    background:var(--brass-wash);color:var(--brass-deep);}
+  .te-locked input, .te-locked select{opacity:.55;}
+  .lock-banner{margin-top:10px;padding:8px 12px;border-radius:9px;font-size:12px;
+    background:var(--brass-wash);color:var(--brass-deep);}
 
   /* activity table */
   table{width:100%;border-collapse:collapse;font-size:12.5px;}
@@ -870,7 +890,7 @@ const SITE_PATH = "/sites/Concept_CSA";       // CSA HUB's own site — CSA_Reso
 const TIME_SITE_HOST = "conceptcompg.sharepoint.com";
 const TIME_SITE_PATH = "/sites/CG_Time";      // CSA_TimeEntries (CSA HUB's own), CSA_ActiveEntities, CG_ExceptionsQueue, CG_ResourceHubAssignments, CG_Resources
 // Lists that live on the CG_Time site rather than Concept_CSA
-const TIME_SITE_LISTS = new Set(["CSA_ActiveEntities", "CSA_TimeEntries", "CG_ExceptionsQueue", "CG_ResourceHubAssignments", "CG_Hubs", "CG_PayGroups", "CG_PayPeriods", "CG_Employees", "CG_EmployeeTimeRecords", "CG_Shifts", "CG_ClockLocations", "CG_EmployeeLocationAssignments", "CG_Resources"]);
+const TIME_SITE_LISTS = new Set(["CSA_ActiveEntities", "CSA_TimeEntries", "CG_ExceptionsQueue", "CG_ResourceHubAssignments", "CG_Hubs", "CG_PayGroups", "CG_PayPeriods", "CG_Employees", "CG_EmployeeTimeRecords", "CG_Shifts", "CG_ClockLocations", "CG_EmployeeLocationAssignments", "CG_Resources", "CG_PayrollApprovals"]);
 
 let accessToken = null;
 let siteId = null;
@@ -1376,6 +1396,10 @@ let publicHolidaysStatus = "loading"; // "loading" | "ok" | "unavailable"
 let allPayPeriods = [];
 let allEmployees = [];
 let allEmployeeTimeRecords = [];
+// CG_PayrollApprovals — one row per Pay Period + Pay Group (see
+// payroll-approval.js). null = the list isn't there yet (setup script not
+// run), which the Payroll tab explains instead of offering Approve.
+let allPayrollApprovals = null;
 let allShifts = [];
 let allClockLocations = [];
 let allEmployeeLocationAssignments = [];
@@ -1462,6 +1486,7 @@ async function refreshAllData(){
       fetchAllListItems("CG_ClockLocations").catch(err => { console.warn("CG_ClockLocations not available yet.", err); return []; }),
       fetchAllListItems("CG_EmployeeLocationAssignments").catch(err => { console.warn("CG_EmployeeLocationAssignments not available yet.", err); return []; }),
     ]);
+    allPayrollApprovals = await fetchAllListItems("CG_PayrollApprovals").catch(err => { console.warn("CG_PayrollApprovals not available yet.", err); return null; });
 
     banner.style.display = "none";
 
@@ -2869,7 +2894,7 @@ function payGroupSaveError(err){
    DRW = Driftwood) — used on Employees and carried through to the
    Payroll export, never interpreted further by CG Time itself.
    ============================================================ */
-const PG_ROW_COLS = "1fr 2fr 1.4fr .8fr .9fr";
+const PG_ROW_COLS = "1fr 1.7fr 1.3fr 2.4fr .8fr .9fr";
 function renderPayGroupsTab(){
   const container = document.getElementById("empTabContent");
   const sorted = allPayGroups.slice().sort((a,b)=>(a.fields.Title||"").localeCompare(b.fields.Title||""));
@@ -2881,6 +2906,7 @@ function renderPayGroupsTab(){
         <div class="admin-key">${esc(f.Title||"—")}</div>
         <div>${esc(f.Label||"—")}</div>
         <div><select class="pg-country" data-pg-id="${esc(g.id)}" title="Which country's public holidays apply to this Pay Group's Employees">${payGroupCountryOptionsHtml(f.Country)}</select></div>
+        <div><input type="text" class="pg-approvers" data-pg-id="${esc(g.id)}" value="${esc(PayrollApproval.formatApprovers(f.Approvers))}" placeholder="name@concept.com.pg; …" title="Who may approve this Pay Group's timesheets, download its Payroll CSV and close its Pay Period — email addresses, separated by ; or ," style="width:100%;box-sizing:border-box;font-size:12px;padding:5px 7px;border:1px solid var(--hairline);border-radius:6px;"></div>
         <div class="res-active ${active?"yes":"no"}">${active?"Active":"Inactive"}</div>
         <div><button class="admin-toggle ${active?"deactivate":"activate"}" data-toggle-id="${esc(g.id)}" data-next="${active?"false":"true"}">${active?"Deactivate":"Activate"}</button></div>
       </div>
@@ -2889,10 +2915,10 @@ function renderPayGroupsTab(){
   container.innerHTML = `
     <div class="panel" style="margin-bottom:16px;">
       <h3><span>&#127970;</span>Pay Groups</h3>
-      <div class="panel-sub">The legal entities Employees are paid under &mdash; e.g. IVA (Ivalisa Investment), CS (Concept Software), DRW (Driftwood). Add a row here whenever a new Pay Group is needed; no code change required. Writes straight to CG_PayGroups. Country decides which public holidays (from PSP HUB) apply to the Pay Group's Employees &mdash; blank means Papua New Guinea; changing it saves straight away.</div>
+      <div class="panel-sub">The legal entities Employees are paid under &mdash; e.g. IVA (Ivalisa Investment), CS (Concept Software), DRW (Driftwood). Add a row here whenever a new Pay Group is needed; no code change required. Writes straight to CG_PayGroups. Country decides which public holidays (from PSP HUB) apply to the Pay Group's Employees &mdash; blank means Papua New Guinea; changing it saves straight away. Payroll approvers (email addresses) are the only people who can approve the Pay Group's timesheets on the Payroll tab, download its Payroll CSV and close its Pay Period; changes save when you leave the box.</div>
     </div>
     <div class="res-table-wrap" style="margin-bottom:16px;">
-      <div class="admin-row head" style="grid-template-columns:${PG_ROW_COLS};"><div>Code</div><div>Label</div><div>Country (holidays)</div><div>Status</div><div></div></div>
+      <div class="admin-row head" style="grid-template-columns:${PG_ROW_COLS};"><div>Code</div><div>Label</div><div>Country (holidays)</div><div>Payroll approvers</div><div>Status</div><div></div></div>
       ${rows || `<div style="padding:16px 18px;font-size:12px;color:var(--ink-muted);">No Pay Groups on file yet in CG_PayGroups &mdash; add the first one below (e.g. IVA).</div>`}
     </div>
     <div class="panel">
@@ -2914,6 +2940,9 @@ function renderPayGroupsTab(){
   container.querySelectorAll(".pg-country[data-pg-id]").forEach(sel => {
     sel.addEventListener("change", () => savePayGroupCountry(sel.getAttribute("data-pg-id"), sel.value));
   });
+  container.querySelectorAll(".pg-approvers[data-pg-id]").forEach(inp => {
+    inp.addEventListener("change", () => savePayGroupApprovers(inp.getAttribute("data-pg-id"), inp.value));
+  });
   document.getElementById("pgAddBtn").addEventListener("click", addPayGroup);
 }
 
@@ -2928,6 +2957,29 @@ async function savePayGroupCountry(itemId, code){
     console.error(err);
     renderPayGroupsTab();
     reportRowMsg(document.getElementById("pgAddMsg"), `Couldn't save the Country — ${payGroupSaveError(err)}`, true);
+  }
+}
+
+async function savePayGroupApprovers(itemId, text){
+  const raw = String(text||"").trim();
+  const tidy = PayrollApproval.formatApprovers(raw);
+  if(raw && !tidy){
+    renderPayGroupsTab();
+    reportRowMsg(document.getElementById("pgAddMsg"), "Payroll approvers must be email addresses, e.g. name@concept.com.pg — separate more than one with ; or ,", true);
+    return;
+  }
+  try{
+    await graphUpdateItem("CG_PayGroups", itemId, { Approvers: tidy });
+    allPayGroups = await fetchAllListItems("CG_PayGroups");
+    renderPayGroupsTab();
+    reportRowMsg(document.getElementById("pgAddMsg"), tidy ? "Payroll approvers saved." : "Payroll approvers cleared — nobody can approve this Pay Group until some are added.", false);
+  }catch(err){
+    console.error(err);
+    renderPayGroupsTab();
+    const msg = /Approvers/i.test(err.message||"")
+      ? "the CG_PayGroups list has no Approvers column yet. Run setup/Setup-PayrollApprovals.ps1 (see the pull request), then try again."
+      : err.message;
+    reportRowMsg(document.getElementById("pgAddMsg"), `Couldn't save the approvers — ${msg}`, true);
   }
 }
 
@@ -3842,7 +3894,7 @@ const EMPLOYEES_TAB_FILTER_RESETS = {
   "daily-report": () => { dailyReportFilters = { workDate: "" }; },
   "attendance": () => { attFilters = { periodKey: "" }; },
   "time-exceptions": () => { timeExFilters = { periodKey: "all" }; timeExTypeFilter = "all"; },
-  "payroll": () => { payFilters = { periodKey: "" }; },
+  "payroll": () => { payFilters = { periodKey: "", payGroup: "" }; },
   "locations": () => { locFilters = { employeeSearch: "" }; editingLocationId = null; confirmDeleteLocationId = null; },
 };
 function resetEmployeesTabFilters(tabKey){
@@ -4334,6 +4386,25 @@ function findPayPeriodForDate(dateStr){
   }) || null;
 }
 
+// The Closed CG_PayrollApprovals row that locks this Employee's day, or
+// null when the day can still be edited. See payroll-approval.js: a day is
+// locked once its Pay Period is Closed for the Employee's Pay Group (or the
+// Pay Group they were in when it was closed). Closed is final.
+function timesheetLockFor(employeeNumber, payGroup, dateStr){
+  if(!allPayrollApprovals || !allPayrollApprovals.length) return null;
+  const period = findPayPeriodForDate(dateStr);
+  if(!period) return null;
+  return PayrollApproval.lockFor(allPayrollApprovals, periodKey(period), payGroup, employeeNumber);
+}
+function employeeDayLocked(employee, dateStr){
+  if(!employee) return null;
+  return timesheetLockFor(employee.fields.EmployeeNumber, employee.fields.PayGroup, dateStr);
+}
+function lockTagHtml(lock){
+  const f = lock ? lock.fields : {};
+  return `<span class="lock-tag" title="Pay Period closed for ${esc(f.PayGroup||"")} by ${esc(f.ClosedBy||"")} on ${esc(PayrollApproval.displayStamp(f.ClosedOn))}">&#128274; Closed</span>`;
+}
+
 // Shared anomaly check for one Employee+day in the Time Entry grids —
 // reuses attendanceStatusForDay (the same logic behind Attendance/Time
 // Exceptions) so a row is never flagged one way there and another way
@@ -4523,6 +4594,19 @@ function renderEmployeeTimeEntryBody(){
   recompute();
   snapshotTimeEntryRows(rows);
 
+  // Closed Pay Period: show the timesheet read-only.
+  const lock = employeeDayLocked(employee, (period.fields.PPEStart||"").slice(0,10));
+  if(lock){
+    rows.forEach(row => {
+      row.classList.add("te-locked");
+      row.querySelectorAll("input, select").forEach(el => { el.disabled = true; });
+    });
+    const saveBtn = document.getElementById("teSaveBtn");
+    saveBtn.disabled = true;
+    saveBtn.insertAdjacentHTML("afterend", ` ${lockTagHtml(lock)} <span class="pay-note">This Pay Period was closed for ${esc(lock.fields.PayGroup||"")} by ${esc(lock.fields.ClosedBy||"—")} on ${esc(PayrollApproval.displayStamp(lock.fields.ClosedOn))} &mdash; read-only. Put corrections in the next period.</span>`);
+    return;
+  }
+
   document.getElementById("teSaveBtn").addEventListener("click", () => saveEmployeeTimeEntries(employee, period, rows));
 }
 
@@ -4587,6 +4671,14 @@ async function confirmOpenDayEdits(toSave){
 // entry grid (many employees, one day). Skips writing anything if the
 // row has no data at all and nothing already exists on file for it.
 async function saveOneTimeRecord(employeeNumber, dateStr, payNumber, timeIn, timeOut, bStart, bEnd, override, shiftName, enteredBy){
+  // Last line of defence for Close Pay Period: every CG Time write to a
+  // timesheet day comes through here, so a closed period can never be
+  // changed even if a screen forgot to lock its row.
+  const emp = allEmployees.find(e => (e.fields.EmployeeNumber||"").toLowerCase() === String(employeeNumber).toLowerCase());
+  const lock = timesheetLockFor(employeeNumber, emp ? emp.fields.PayGroup : "", dateStr);
+  if(lock){
+    throw new Error(`${employeeNumber} on ${fmtDateDMY(dateStr)} is in a closed Pay Period (${lock.fields.PayGroup}) — it can't be changed. Put corrections in the next period.`);
+  }
   const existing = findTimeRecord(employeeNumber, dateStr);
   const hasAnyData = timeIn || timeOut || bStart || bEnd || override !== "" || shiftName;
   if(!hasAnyData && !existing) return; // nothing to write, nothing on file — skip
@@ -4771,7 +4863,26 @@ function renderEmployeeTimeEntryByDayGrid(activeEmployees){
   recompute();
   snapshotTimeEntryRows(rows);
 
-  document.getElementById("teDaySaveBtn").addEventListener("click", () => saveEmployeeTimeEntriesByDay(dateStr, period, rows, activeEmployees));
+  // Employees whose Pay Period is closed for their Pay Group: read-only rows.
+  let lockedCount = 0;
+  rows.forEach(row => {
+    const emp = allEmployees.find(e => e.fields.EmployeeNumber === row.getAttribute("data-emp-number"));
+    const lock = employeeDayLocked(emp, dateStr);
+    if(!lock) return;
+    lockedCount++;
+    row.classList.add("te-locked");
+    row.dataset.locked = "1";
+    row.querySelectorAll("input, select").forEach(el => { el.disabled = true; });
+    const nameCell = row.querySelector(".te-day-name");
+    if(nameCell) nameCell.insertAdjacentHTML("beforeend", lockTagHtml(lock));
+  });
+  if(lockedCount){
+    const saveBtn = document.getElementById("teDaySaveBtn");
+    if(lockedCount === rows.length) saveBtn.disabled = true;
+    saveBtn.insertAdjacentHTML("afterend", ` <span class="pay-note">${lockedCount} Employee${lockedCount===1?" is":"s are"} in a closed Pay Period &mdash; read-only.</span>`);
+  }
+
+  document.getElementById("teDaySaveBtn").addEventListener("click", () => saveEmployeeTimeEntriesByDay(dateStr, period, rows.filter(r => r.dataset.locked !== "1"), activeEmployees));
 }
 
 async function saveEmployeeTimeEntriesByDay(dateStr, period, rows, activeEmployees){
@@ -4935,6 +5046,12 @@ function timesheetUploadPlan(){
     findPeriod: findPayPeriodForDate,
     newEmployees: willCreate,
     overwrite: tsUpload.overwrite,
+    // Closed Pay Periods can't be imported into — the Pay Group is the
+    // Employee's own, or the one picked for them in "Add" above.
+    isLocked: row => {
+      const pg = row.employee ? row.employee.fields.PayGroup : ((tsUpload.newEmps[row.employeeNumber] || {}).payGroup || "");
+      return !!timesheetLockFor(row.employeeNumber, pg, row.date);
+    },
   });
 }
 
@@ -5829,9 +5946,11 @@ function goToTimeEntryFromException(x){
    hours belong to, so this is a simplification worth checking with
    Payroll before relying on it for someone who holds more than one.
    ============================================================ */
-let payFilters = { periodKey: "" };
+let payFilters = { periodKey: "", payGroup: "" };
 
-function payrollSummaryForPeriod(key){
+// Every Employee's Hours to Pay for a Pay Period, optionally for one Pay
+// Group only (the unit Payroll is approved, exported and closed in).
+function payrollSummaryForPeriod(key, payGroup){
   const period = findPeriodByKey(key);
   if(!period) return { period: null, rows: [], grandTotal: 0 };
   // By date, not by the PayNumber stamped on each record: Pay #s repeat
@@ -5842,7 +5961,10 @@ function payrollSummaryForPeriod(key){
     const d = (r.fields.WorkDate||"").slice(0,10);
     return d && d >= ppStart && d <= ppEnd;
   });
-  const rows = allEmployees.slice().sort((a,b)=>(a.fields.Title||"").localeCompare(b.fields.Title||"")).map(emp => {
+  const pg = String(payGroup||"").toUpperCase();
+  const rows = allEmployees
+    .filter(emp => !pg || (emp.fields.PayGroup||"").toUpperCase() === pg)
+    .sort((a,b)=>(a.fields.Title||"").localeCompare(b.fields.Title||"")).map(emp => {
     const empRecords = records.filter(r => (r.fields.EmployeeNumber||"").toLowerCase() === (emp.fields.EmployeeNumber||"").toLowerCase());
     let hours = 0;
     const days = [];
@@ -5861,6 +5983,58 @@ function payrollSummaryForPeriod(key){
   return { period, rows, grandTotal };
 }
 
+// Job# on the export: the first Job Assignment (see note above).
+function payrollJobFor(emp){ return (emp.fields.JobAssignments||"").split(",")[0].trim(); }
+
+// What the approval is tied to — exactly what the CSV would hold.
+function payrollFingerprint(rows){
+  return PayrollApproval.fingerprint(rows.map(r => ({
+    employeeNumber: r.employee.fields.EmployeeNumber, job: payrollJobFor(r.employee), days: r.days,
+  })));
+}
+
+// The Pay Groups to show for a period: every active one, plus any an
+// Employee is still in, plus any already approved/closed for the period.
+function payrollPayGroupCodes(period){
+  const codes = new Set();
+  allPayGroups.filter(g => g.fields.IsActive !== false).forEach(g => g.fields.Title && codes.add(g.fields.Title.toUpperCase()));
+  allEmployees.forEach(e => e.fields.PayGroup && codes.add(e.fields.PayGroup.toUpperCase()));
+  if(period && allPayrollApprovals){
+    const prefix = periodKey(period) + "|";
+    allPayrollApprovals.forEach(a => { if(String(a.fields.Title||"").startsWith(prefix) && a.fields.PayGroup) codes.add(String(a.fields.PayGroup).toUpperCase()); });
+  }
+  return Array.from(codes).sort();
+}
+
+function payGroupItem(code){
+  return allPayGroups.find(g => (g.fields.Title||"").toUpperCase() === String(code||"").toUpperCase()) || null;
+}
+
+function currentUserEmail(){
+  const acc = CG.auth.account();
+  return acc ? String(acc.username || "").toLowerCase() : "";
+}
+
+// Everything the Payroll tab needs to know about one Pay Group this period.
+function payrollGroupState(period, code){
+  const { rows, grandTotal } = payrollSummaryForPeriod(periodKey(period), code);
+  const fp = payrollFingerprint(rows);
+  const record = allPayrollApprovals ? PayrollApproval.findRecord(allPayrollApprovals, periodKey(period), code) : null;
+  const status = PayrollApproval.status(record, fp);
+  const pgItem = payGroupItem(code);
+  return {
+    code, rows, grandTotal, fingerprint: fp, record, status, pgItem,
+    approvers: PayrollApproval.parseApprovers(pgItem ? pgItem.fields.Approvers : ""),
+    isApprover: PayrollApproval.isApprover(pgItem, currentUserEmail()),
+    closedButDiffers: PayrollApproval.closedButDiffers(record, fp),
+  };
+}
+
+const PAY_STATUS_TEXT = { Pending: "Awaiting approval", Approved: "Approved", Changed: "Changed since approval", Closed: "Closed" };
+function payStatusBadge(status){
+  return `<span class="badge pay-${status.toLowerCase()}">${esc(PAY_STATUS_TEXT[status] || status)}</span>`;
+}
+
 function renderEmployeePayrollTab(){
   const container = document.getElementById("empTabContent");
   const periods = periodsNewestFirst();
@@ -5871,6 +6045,9 @@ function renderEmployeePayrollTab(){
     <div class="filter-bar">
       <div class="filter-field"><label>Pay Period</label>
         <select id="payPeriod"><option value="">Select…</option>${periodOptions}</select>
+      </div>
+      <div class="filter-field"><label>Pay Group</label>
+        <select id="payGroupSel"></select>
       </div>
       <div class="filter-field"><label>Batch # (for export)</label><input type="text" id="payBatch" placeholder="e.g. TS121025"></div>
       <button class="print-btn" id="payReportBtn">Open printable summary</button>
@@ -5884,18 +6061,14 @@ function renderEmployeePayrollTab(){
   }
   document.getElementById("payPeriod").value = payFilters.periodKey;
   document.getElementById("payPeriod").addEventListener("change", e => { payFilters.periodKey = e.target.value; renderEmployeePayrollBody(); });
+  document.getElementById("payGroupSel").addEventListener("change", e => { payFilters.payGroup = e.target.value; renderEmployeePayrollBody(); });
   document.getElementById("payReportBtn").addEventListener("click", () => {
-    const { period, rows, grandTotal } = payrollSummaryForPeriod(payFilters.periodKey);
-    if(!period) return;
-    openDocInNewTab(buildPayrollSummaryDocHtml(period, rows, grandTotal));
+    const period = findPeriodByKey(payFilters.periodKey);
+    if(!period || !payFilters.payGroup) return;
+    const st = payrollGroupState(period, payFilters.payGroup);
+    openDocInNewTab(buildPayrollSummaryDocHtml(period, st.rows, st.grandTotal, st));
   });
-  document.getElementById("payCsvBtn").addEventListener("click", () => {
-    const { period, rows } = payrollSummaryForPeriod(payFilters.periodKey);
-    if(!period) return;
-    const batch = document.getElementById("payBatch").value.trim();
-    if(!batch){ cgAlert("Please enter a Batch # before exporting — Payroll uses this to identify the upload."); return; }
-    downloadPayrollCsv(period, rows, batch);
-  });
+  document.getElementById("payCsvBtn").addEventListener("click", downloadPayrollForSelection);
 
   renderEmployeePayrollBody();
 }
@@ -5903,31 +6076,257 @@ function renderEmployeePayrollTab(){
 function renderEmployeePayrollBody(){
   const body = document.getElementById("payBody");
   if(!body) return;
-  const { period, rows, grandTotal } = payrollSummaryForPeriod(payFilters.periodKey);
+  const period = findPeriodByKey(payFilters.periodKey);
+  const pgSel = document.getElementById("payGroupSel");
+  const csvBtn = document.getElementById("payCsvBtn");
   if(!period){
+    if(pgSel) pgSel.innerHTML = "";
+    if(csvBtn) csvBtn.disabled = true;
     body.innerHTML = `<div class="panel"><div style="font-size:12px;color:var(--ink-muted);">Select a pay period.</div></div>`;
     return;
   }
-  const bodyRows = rows.map(r => `
-    <tr>
-      <td>${esc(r.employee.fields.EmployeeNumber||"—")}</td>
-      <td>${esc(r.employee.fields.Title||"—")}</td>
-      <td>${esc(r.employee.fields.PayGroup||"—")}</td>
-      <td class="hrs">${r.hours.toFixed(2)}</td>
-    </tr>
-  `).join("");
+
+  const codes = payrollPayGroupCodes(period);
+  if(!codes.includes(payFilters.payGroup)) payFilters.payGroup = codes[0] || "";
+  if(pgSel){
+    pgSel.innerHTML = codes.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join("") || `<option value="">No Pay Groups</option>`;
+    pgSel.value = payFilters.payGroup;
+  }
+  const states = codes.map(c => payrollGroupState(period, c));
+  const sel = states.find(s => s.code === payFilters.payGroup) || null;
+  if(csvBtn){
+    csvBtn.disabled = !sel || !PayrollApproval.canDownload(sel.status);
+    csvBtn.title = csvBtn.disabled ? "The Pay Group's timesheets must be approved before the Payroll CSV can be downloaded." : "";
+  }
+
+  const noPg = allEmployees.filter(e => !(e.fields.PayGroup||"").trim() && e.fields.IsActive !== false);
+  const setupMissing = allPayrollApprovals === null;
+
+  const overviewRows = states.map(s => {
+    const f = s.record ? s.record.fields : {};
+    let who = "—";
+    if(s.status === "Closed") who = `Closed by ${esc(f.ClosedBy||"—")} &middot; ${esc(PayrollApproval.displayStamp(f.ClosedOn))}`;
+    else if(s.status === "Approved" || s.status === "Changed") who = `Approved by ${esc(f.ApprovedBy||"—")} &middot; ${esc(PayrollApproval.displayStamp(f.ApprovedOn))}`;
+    return `
+      <tr class="pay-pg-row${s.code === payFilters.payGroup ? " selected" : ""}" data-pg="${esc(s.code)}">
+        <td><b>${esc(s.code)}</b></td>
+        <td>${s.rows.length}</td>
+        <td class="hrs">${s.grandTotal.toFixed(2)}</td>
+        <td>${payStatusBadge(s.status)}</td>
+        <td style="font-size:11.5px;color:var(--ink-muted);">${who}</td>
+      </tr>`;
+  }).join("");
+
   body.innerHTML = `
     <div class="panel" style="margin-bottom:16px;">
       <h3><span>&#128176;</span>${esc(periodLabel(period))}</h3>
-      <div class="panel-sub">${esc(fmtDateDMY(period.fields.PPEStart))} to ${esc(fmtDateDMY(period.fields.PPEEnd))} &middot; ${rows.length} employee${rows.length===1?"":"s"} &middot; ${grandTotal.toFixed(2)} total hours to pay</div>
+      <div class="panel-sub">${esc(fmtDateDMY(period.fields.PPEStart))} to ${esc(fmtDateDMY(period.fields.PPEEnd))} &middot; each Pay Group's timesheets are approved by its own approvers (Pay Groups tab), then the Payroll CSV can be downloaded and the Pay Period closed. Click a Pay Group to work on it.</div>
+      ${setupMissing ? `<div class="lock-banner" style="background:color-mix(in srgb, var(--status-warning) 14%, transparent);color:var(--status-warning);">Payroll approval isn't set up yet — the CG_PayrollApprovals list doesn't exist on the CG_Time site. Run <b>setup/Setup-PayrollApprovals.ps1</b> once (see the pull request); until then the Payroll CSV can't be downloaded.</div>` : ""}
+      ${noPg.length ? `<div class="pay-note warn" style="margin-top:8px;">&#9888; ${noPg.length} active Employee${noPg.length===1?" has":"s have"} no Pay Group and ${noPg.length===1?"isn't":"aren't"} in any Payroll CSV: ${esc(noPg.map(e => e.fields.Title || e.fields.EmployeeNumber).join(", "))}. Set it on the Employees tab.</div>` : ""}
+      <table style="margin-top:12px;">
+        <thead><tr><th>Pay Group</th><th>Employees</th><th>Hours to Pay</th><th>Status</th><th></th></tr></thead>
+        <tbody>${overviewRows || '<tr><td colspan="5">No Pay Groups on file — add one on the Pay Groups tab.</td></tr>'}</tbody>
+      </table>
+    </div>
+    ${sel ? payrollGroupPanelHtml(period, sel, setupMissing) : ""}
+  `;
+
+  body.querySelectorAll(".pay-pg-row[data-pg]").forEach(tr => tr.addEventListener("click", () => {
+    payFilters.payGroup = tr.getAttribute("data-pg");
+    renderEmployeePayrollBody();
+  }));
+  const on = (id, fn) => { const el = document.getElementById(id); if(el) el.addEventListener("click", fn); };
+  on("payApproveBtn", () => approvePayGroup(period, sel.code));
+  on("payWithdrawBtn", () => withdrawPayGroupApproval(period, sel.code));
+  on("payCloseBtn", () => closePayGroupPeriod(period, sel.code));
+}
+
+function payrollGroupPanelHtml(period, s, setupMissing){
+  const f = s.record ? s.record.fields : {};
+  const notes = [];
+  let buttons = "";
+
+  if(s.status === "Pending"){
+    notes.push("These timesheets haven't been approved yet. Check the hours below, then approve to allow the Payroll CSV to be downloaded.");
+  }else if(s.status === "Changed"){
+    notes.push(`<span class="pay-note warn">&#9888; Approved by ${esc(f.ApprovedBy||"—")} on ${esc(PayrollApproval.displayStamp(f.ApprovedOn))} (${esc(Number(f.ApprovedHours||0).toFixed(2))} hours), but the timesheets have changed since — now ${s.grandTotal.toFixed(2)} hours. They need approving again before the CSV can be downloaded.</span>`);
+  }else if(s.status === "Approved"){
+    notes.push(`Approved by ${esc(f.ApprovedBy||"—")} on ${esc(PayrollApproval.displayStamp(f.ApprovedOn))}. The Payroll CSV can now be downloaded.` +
+      (f.DownloadedOn ? ` Last downloaded by ${esc(f.DownloadedBy||"—")} on ${esc(PayrollApproval.displayStamp(f.DownloadedOn))}.` : ""));
+  }else if(s.status === "Closed"){
+    notes.push(`&#128274; Closed by ${esc(f.ClosedBy||"—")} on ${esc(PayrollApproval.displayStamp(f.ClosedOn))} (approved by ${esc(f.ApprovedBy||"—")} on ${esc(PayrollApproval.displayStamp(f.ApprovedOn))}). These timesheets are locked and can no longer be changed; the CSV can still be downloaded again.`);
+    if(s.closedButDiffers) notes.push(`<span class="pay-note warn">&#9888; The hours on file no longer match what was approved and closed (${esc(Number(f.ApprovedHours||0).toFixed(2))} hours then, ${s.grandTotal.toFixed(2)} now). This can only come from outside CG Time — most likely a late punch from the biometric device. Check before downloading again; the CSV uses today's figures.</span>`);
+  }
+
+  if(!setupMissing && s.status !== "Closed"){
+    if(!s.approvers.length){
+      notes.push(`<span class="pay-note warn">No payroll approvers are set for ${esc(s.code)} — add them on the Pay Groups tab.</span>`);
+    }else if(!s.isApprover){
+      notes.push(`<span class="pay-note">Only ${esc(s.code)}'s approvers can approve or close: ${esc(s.approvers.join(", "))}.</span>`);
+    }else{
+      if(s.status === "Pending" || s.status === "Changed"){
+        buttons += `<button class="admin-submit" id="payApproveBtn"${s.rows.length ? "" : " disabled"}>&#10003; Approve ${esc(s.code)} timesheets</button>`;
+      }
+      if(s.status === "Approved"){
+        const why = PayrollApproval.closeBlockReason(s.status, period, todayStr());
+        buttons += `<button class="admin-toggle activate" id="payWithdrawBtn" style="padding:8px 14px;">Withdraw approval</button>`;
+        buttons += `<button class="admin-submit pay-danger" id="payCloseBtn"${why ? ` disabled title="${esc(why)}"` : ""}>&#128274; Close Pay Period for ${esc(s.code)}</button>`;
+        if(why) buttons += `<span class="pay-note">${esc(why)}</span>`;
+      }
+    }
+  }
+
+  const bodyRows = s.rows.map(r => `
+    <tr>
+      <td>${esc(r.employee.fields.EmployeeNumber||"—")}</td>
+      <td>${esc(r.employee.fields.Title||"—")}${r.employee.fields.IsActive === false ? ' <span style="color:var(--ink-muted);font-size:11px;">(inactive)</span>' : ""}</td>
+      <td>${esc(payrollJobFor(r.employee)||"—")}</td>
+      <td>${r.days.length}</td>
+      <td class="hrs">${r.hours.toFixed(2)}</td>
+    </tr>`).join("");
+
+  return `
+    <div class="panel" style="margin-bottom:16px;">
+      <h3><span>&#127970;</span>${esc(s.code)}${s.pgItem && s.pgItem.fields.Label && s.pgItem.fields.Label !== s.code ? ` <span style="font-weight:400;color:var(--ink-muted);">${esc(s.pgItem.fields.Label)}</span>` : ""} &nbsp;${payStatusBadge(s.status)}</h3>
+      <div class="panel-sub">${s.rows.length} employee${s.rows.length===1?"":"s"} &middot; ${s.grandTotal.toFixed(2)} total hours to pay</div>
+      ${notes.map(n => `<div class="pay-note" style="margin-top:6px;">${n}</div>`).join("")}
+      ${buttons ? `<div class="pay-actions">${buttons}</div>` : ""}
+      <div id="payActionMsg" style="font-size:11.5px;margin-top:8px;min-height:14px;"></div>
     </div>
     <div class="panel">
       <table>
-        <thead><tr><th>Employee #</th><th>Name</th><th>Pay Group</th><th>Hours to Pay</th></tr></thead>
-        <tbody>${bodyRows || '<tr><td colspan="4">No Employees on file.</td></tr>'}</tbody>
+        <thead><tr><th>Employee #</th><th>Name</th><th>Job #</th><th>Days</th><th>Hours to Pay</th></tr></thead>
+        <tbody>${bodyRows || '<tr><td colspan="5">No Employees in this Pay Group.</td></tr>'}</tbody>
       </table>
     </div>
   `;
+}
+
+// Re-reads CG_PayrollApprovals so a decision is made on what's on file
+// now, not on what this page loaded earlier (someone else may have acted).
+async function reloadPayrollApprovals(){
+  allPayrollApprovals = await fetchAllListItems("CG_PayrollApprovals");
+}
+
+function payrollActionError(err){
+  const m = err && err.message || String(err);
+  if(/itemNotFound|list.*not found|404/i.test(m)) return "the CG_PayrollApprovals list isn't there yet — run setup/Setup-PayrollApprovals.ps1 first.";
+  return m;
+}
+
+async function approvePayGroup(period, code){
+  const msgEl = document.getElementById("payActionMsg");
+  try{
+    await reloadPayrollApprovals();
+    allEmployeeTimeRecords = await fetchAllListItems("CG_EmployeeTimeRecords");
+    const s = payrollGroupState(period, code);
+    if(!s.isApprover){ reportRowMsg(msgEl, `Only ${code}'s approvers can approve.`, true); return; }
+    if(s.status === "Closed"){ renderEmployeePayrollBody(); return; }
+    const ok = await cgConfirm(
+      `Approve ${code}'s timesheets for ${periodLabel(period)}?\n\n` +
+      `${s.rows.length} employee${s.rows.length===1?"":"s"} · ${s.grandTotal.toFixed(2)} hours to pay.\n\n` +
+      `If any of these timesheets change after this, the approval lapses and they'll need approving again.`,
+      { title: "Approve timesheets", okLabel: "Approve" }
+    );
+    if(!ok) return;
+    msgEl.style.color = "var(--ink-muted)"; msgEl.textContent = "Saving…";
+    const fields = {
+      Title: PayrollApproval.recordTitle(periodKey(period), code),
+      PayPeriodKey: periodKey(period), PayGroup: code,
+      Status: PayrollApproval.STATUS.APPROVED,
+      ApprovedBy: currentUserLabel(), ApprovedByEmail: currentUserEmail(), ApprovedOn: PayrollApproval.stamp(),
+      ApprovedHours: Math.round(s.grandTotal * 100) / 100, Fingerprint: s.fingerprint,
+      Employees: s.rows.map(r => r.employee.fields.EmployeeNumber).join(", "),
+    };
+    if(s.record) await graphUpdateItem("CG_PayrollApprovals", s.record.id, fields);
+    else await graphCreateItem("CG_PayrollApprovals", fields);
+    await reloadPayrollApprovals();
+    renderEmployeePayrollBody();
+    reportRowMsg(document.getElementById("payActionMsg"), `${code} approved — the Payroll CSV can now be downloaded.`, false);
+  }catch(err){
+    console.error(err);
+    reportRowMsg(msgEl, `Couldn't approve — ${payrollActionError(err)}`, true);
+  }
+}
+
+async function withdrawPayGroupApproval(period, code){
+  const msgEl = document.getElementById("payActionMsg");
+  try{
+    await reloadPayrollApprovals();
+    const s = payrollGroupState(period, code);
+    if(!s.isApprover || !s.record || s.status === "Closed"){ renderEmployeePayrollBody(); return; }
+    const ok = await cgConfirm(`Withdraw the approval of ${code}'s timesheets for ${periodLabel(period)}?\n\nThe Payroll CSV can't be downloaded again until they're re-approved.`,
+      { title: "Withdraw approval", okLabel: "Withdraw" });
+    if(!ok) return;
+    await graphUpdateItem("CG_PayrollApprovals", s.record.id, { Status: PayrollApproval.STATUS.PENDING, Fingerprint: "" });
+    await reloadPayrollApprovals();
+    renderEmployeePayrollBody();
+    reportRowMsg(document.getElementById("payActionMsg"), "Approval withdrawn.", false);
+  }catch(err){
+    console.error(err);
+    reportRowMsg(msgEl, `Couldn't withdraw — ${payrollActionError(err)}`, true);
+  }
+}
+
+async function closePayGroupPeriod(period, code){
+  const msgEl = document.getElementById("payActionMsg");
+  try{
+    await reloadPayrollApprovals();
+    allEmployeeTimeRecords = await fetchAllListItems("CG_EmployeeTimeRecords");
+    const s = payrollGroupState(period, code);
+    if(!s.isApprover){ reportRowMsg(msgEl, `Only ${code}'s approvers can close.`, true); return; }
+    const why = PayrollApproval.closeBlockReason(s.status, period, todayStr());
+    if(why){ renderEmployeePayrollBody(); reportRowMsg(document.getElementById("payActionMsg"), why, true); return; }
+    const f = s.record.fields;
+    const ok = await cgConfirm(
+      `Close ${periodLabel(period)} for ${code}?\n\n` +
+      `${s.rows.length} employee${s.rows.length===1?"":"s"}' timesheets for ${fmtDateDMY(period.fields.PPEStart)} to ${fmtDateDMY(period.fields.PPEEnd)} will be LOCKED and can never be changed again in CG Time. This can't be undone — any later corrections go into the next Pay Period.` +
+      (f.DownloadedOn ? "" : `\n\nNote: the Payroll CSV hasn't been downloaded for this approval yet.`),
+      { title: "Close Pay Period", okLabel: "Close and lock" }
+    );
+    if(!ok) return;
+    msgEl.style.color = "var(--ink-muted)"; msgEl.textContent = "Closing…";
+    await graphUpdateItem("CG_PayrollApprovals", s.record.id, {
+      Status: PayrollApproval.STATUS.CLOSED,
+      ClosedBy: currentUserLabel(), ClosedByEmail: currentUserEmail(), ClosedOn: PayrollApproval.stamp(),
+      Employees: s.rows.map(r => r.employee.fields.EmployeeNumber).join(", "),
+    });
+    await reloadPayrollApprovals();
+    renderEmployeePayrollBody();
+    reportRowMsg(document.getElementById("payActionMsg"), `${periodLabel(period)} is closed for ${code} — its timesheets are now locked.`, false);
+  }catch(err){
+    console.error(err);
+    reportRowMsg(msgEl, `Couldn't close — ${payrollActionError(err)}`, true);
+  }
+}
+
+async function downloadPayrollForSelection(){
+  const period = findPeriodByKey(payFilters.periodKey);
+  if(!period || !payFilters.payGroup) return;
+  const batch = document.getElementById("payBatch").value.trim();
+  if(!batch){ cgAlert("Please enter a Batch # before exporting — Payroll uses this to identify the upload."); return; }
+  const msgEl = document.getElementById("payActionMsg");
+  try{
+    await reloadPayrollApprovals();
+  }catch(err){
+    cgAlert(`Couldn't check the approval — ${payrollActionError(err)}`);
+    return;
+  }
+  const s = payrollGroupState(period, payFilters.payGroup);
+  if(!PayrollApproval.canDownload(s.status)){
+    renderEmployeePayrollBody();
+    cgAlert(s.status === "Changed"
+      ? `${s.code}'s timesheets have changed since they were approved. They need approving again before the Payroll CSV can be downloaded.`
+      : `${s.code}'s timesheets haven't been approved yet. One of its approvers needs to approve them before the Payroll CSV can be downloaded.`);
+    return;
+  }
+  downloadPayrollCsv(period, s.rows, batch, s.code);
+  // Note who downloaded it (best effort — never stops the download).
+  try{
+    await graphUpdateItem("CG_PayrollApprovals", s.record.id, { DownloadedBy: currentUserLabel(), DownloadedOn: PayrollApproval.stamp(), LastBatch: batch });
+    await reloadPayrollApprovals();
+    renderEmployeePayrollBody();
+  }catch(err){ console.warn("Couldn't record the download.", err); }
 }
 
 /* ============================================================
@@ -7115,7 +7514,13 @@ function downloadExceptionsCsv(exceptions){
    FILTER()-out-zero-hour-days behaviour. Everything except the
    first six columns is left blank, exactly as the source file does.
    ============================================================ */
-function buildPayrollSummaryDocHtml(period, rows, grandTotal){
+function buildPayrollSummaryDocHtml(period, rows, grandTotal, st){
+  const af = (st && st.record) ? st.record.fields : {};
+  const approvalLine = !st ? "" :
+    st.status === "Closed" ? `Approved by ${esc(af.ApprovedBy||"—")} on ${esc(PayrollApproval.displayStamp(af.ApprovedOn))} &middot; Closed by ${esc(af.ClosedBy||"—")} on ${esc(PayrollApproval.displayStamp(af.ClosedOn))}` :
+    st.status === "Approved" ? `Approved by ${esc(af.ApprovedBy||"—")} on ${esc(PayrollApproval.displayStamp(af.ApprovedOn))}` :
+    st.status === "Changed" ? `NOT APPROVED &mdash; changed since ${esc(af.ApprovedBy||"—")} approved it on ${esc(PayrollApproval.displayStamp(af.ApprovedOn))}` :
+    "NOT YET APPROVED";
   const bodyRows = rows.length ? rows.map(r => `
     <tr>
       <td>${esc(r.employee.fields.EmployeeNumber) || "—"}</td>
@@ -7138,12 +7543,13 @@ function buildPayrollSummaryDocHtml(period, rows, grandTotal){
 
 <img class="doc-logo" src="${CG_REPORT_LOGO}" alt="CG Time">
 <div class="doc-header">Payroll Summary</div>
-<div class="doc-sub">${esc(periodLabel(period))}</div>
+<div class="doc-sub">${esc(periodLabel(period))}${st ? ` &middot; Pay Group ${esc(st.code)}` : ""}</div>
 
 <div class="meta-row">
   <div><b>Pay Period:</b> ${esc(fmtDateDMY((period.fields.PPEStart||"").slice(0,10)))} to ${esc(fmtDateDMY((period.fields.PPEEnd||"").slice(0,10)))}</div>
   <div><b>Pay Date:</b> ${esc(fmtDateDMY((period.fields.PayDate||"").slice(0,10))) || "—"}</div>
   <div><b>Employees:</b> ${rows.length}</div>
+  ${st ? `<div><b>Status:</b> ${approvalLine}</div>` : ""}
 </div>
 
 <table class="rpt-table">
@@ -7164,11 +7570,11 @@ function buildPayrollSummaryDocHtml(period, rows, grandTotal){
 `;
 }
 
-function downloadPayrollCsv(period, rows, batchNumber){
+function downloadPayrollCsv(period, rows, batchNumber, payGroup){
   const headers = ["Batch#","Employee#","Job#","Workdate","Duty_Type","Paycode","Fund_ID","Hour_Minute","Unit","One_off_flag","Ts_Reason","Award","Class","Step","Rate","Confirm_date","GL_Override","Userid","Amt","Manual_pay_flag","Payrun","xx"];
   const lines = [headers.join(",")];
   rows.forEach(r => {
-    const jobFirst = (r.employee.fields.JobAssignments||"").split(",")[0].trim();
+    const jobFirst = payrollJobFor(r.employee);
     r.days.forEach(day => {
       const line = [
         batchNumber, r.employee.fields.EmployeeNumber||"", jobFirst, day.date,
@@ -7182,7 +7588,8 @@ function downloadPayrollCsv(period, rows, batchNumber){
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `CG_Time_Payroll_Pay${period.fields.PayNumber}-${CG.payPeriod.year(period)}_${todayStr()}.csv`;
+  const pgPart = payGroup ? `${String(payGroup).replace(/[^A-Za-z0-9_-]/g, "")}_` : "";
+  a.download = `CG_Time_Payroll_${pgPart}Pay${period.fields.PayNumber}-${CG.payPeriod.year(period)}_${todayStr()}.csv`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
