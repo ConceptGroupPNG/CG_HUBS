@@ -31,7 +31,7 @@ Connect-PnPOnline -Url $SiteUrl -Interactive -ClientId $ClientId
 $f = $null; try { $f = Get-PnPField -List $PG -Identity "Approvers" -ErrorAction Stop } catch { $f = $null }
 if ($f) { Skip "$PG column Approvers" }
 else {
-    Add-PnPFieldFromXml -List $PG -FieldXml "<Field Type='Note' Name='Approvers' StaticName='Approvers' DisplayName='Approvers' RichText='FALSE' NumLines='3' Description='Email addresses of the people who may approve this Pay Group''s timesheets, download its Payroll CSV and close its Pay Period. Separate with ;' />" | Out-Null
+    Add-PnPFieldFromXml -List $PG -FieldXml "<Field Type='Note' Name='Approvers' StaticName='Approvers' DisplayName='Approvers' RichText='FALSE' NumLines='3' Description='Email addresses of the people who may approve the timesheets of this Pay Group, download its Payroll CSV and close its Pay Period. Separate with ;' />" | Out-Null
     Ok "$PG column Approvers"
 }
 
