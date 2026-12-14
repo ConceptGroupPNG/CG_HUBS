@@ -3993,7 +3993,19 @@ function renderEmployeesHub(){
 // Only one row edits at a time.
 let editingEmployeeId = null;
 
-const EMP_ROW_COLS = "1fr 1.3fr 1.6fr .8fr .9fr 1.1fr .9fr .8fr .9fr";
+const EMP_ROW_COLS = "1fr 1.3fr 1.6fr .8fr .9fr 1.1fr .9fr .8fr .8fr .9fr";
+
+// Paid By (CG_Employees.PaidBy) — Hours (the default; blank counts as
+// Hours) or Salary. A salaried Employee's time is still recorded for
+// attendance, but their hours are ignored for pay: they're left out of
+// the Payroll CSV and out of what a payroll approval covers. See
+// PayrollApproval.paidBy in payroll-approval.js.
+function paidByOptionsHtml(selected){
+  const sel = PayrollApproval.paidBy({ PaidBy: selected });
+  return [PayrollApproval.PAID_BY.HOURS, PayrollApproval.PAID_BY.SALARY]
+    .map(v => `<option value="${esc(v)}" ${v===sel?"selected":""}>${esc(v)}${v===PayrollApproval.PAID_BY.HOURS?" (default)":""}</option>`)
+    .join("");
+}
 
 // Time & Attendance Method — how this Employee's time is recorded
 // (CG_Employees.AttendanceMethod; see CG.attendanceMethod in the shared
@@ -4034,6 +4046,9 @@ function employeeEmailProblem(email, ownItemId){
 function employeeSaveError(err){
   if(/Field 'AttendanceMethod' is not recognized/i.test(err && err.message || "")){
     return "the CG_Employees list has no AttendanceMethod column yet. Add a Choice column named AttendanceMethod (choices Biometric, Mobile, Manual, NA; default Biometric) to CG_Employees, then try again.";
+  }
+  if(/Field 'PaidBy' is not recognized/i.test(err && err.message || "")){
+    return "the CG_Employees list has no PaidBy column yet. Run setup/Setup-EmployeePaidBy.ps1 (see the pull request), or add a Choice column named PaidBy (choices Hours, Salary; default Hours) to CG_Employees, then try again.";
   }
   if(/Field 'Email' is not recognized/i.test(err && err.message || "")){
     return "the CG_Employees list has no Email column yet. Add a column named Email (Single line of text) to CG_Employees, then try again.";
@@ -4079,6 +4094,7 @@ function renderEmployeesTab(){
           <div><input type="text" class="emp-edit-jobs" value="${esc(f.JobAssignments||"")}"></div>
           <div><select class="emp-edit-shift">${shiftOptionsHtml(f.DefaultShift, "— none —")}</select></div>
           <div><select class="emp-edit-method">${attendanceMethodOptionsHtml(f.AttendanceMethod)}</select></div>
+          <div><select class="emp-edit-paidby">${paidByOptionsHtml(f.PaidBy)}</select></div>
           <div class="hf-check" style="display:flex;align-items:center;gap:5px;"><input type="checkbox" class="emp-edit-active" ${active?"checked":""}><label style="margin:0;font-size:11px;">Active</label></div>
           <div style="display:flex;gap:6px;">
             <button class="admin-submit emp-edit-save" style="padding:5px 10px;font-size:11px;">Save</button>
@@ -4097,6 +4113,7 @@ function renderEmployeesTab(){
         <div>${esc(f.JobAssignments||"—")}</div>
         <div>${f.DefaultShift ? esc(f.DefaultShift) : "—"}</div>
         <div>${esc(ATT_METHOD_LABELS[CG.attendanceMethod(f)])}</div>
+        <div>${esc(PayrollApproval.paidBy(f))}</div>
         <div class="res-active ${active?"yes":"no"}">${active?"Active":"Inactive"}</div>
         <div><button class="admin-toggle ${active?"deactivate":"activate"}" data-toggle-id="${esc(e.id)}" data-next="${active?"false":"true"}">${active?"Deactivate":"Activate"}</button></div>
       </div>
@@ -4108,13 +4125,13 @@ function renderEmployeesTab(){
       <div class="panel-sub">Internal Employees, distinct from Consulting Resources &mdash; a function entirely of CG Time. Writes straight to CG_Employees.${allPayGroups.length===0 ? ' No Pay Groups on file yet — add one from the Pay Groups tab first.' : ''} Click a row to edit it.</div>
     </div>
     <div class="res-table-wrap" style="margin-bottom:16px;">
-      <div class="admin-row head" style="grid-template-columns:${EMP_ROW_COLS};"><div>Employee #</div><div>Name</div><div>Email</div><div>Pay Group</div><div>Job Assignment(s)</div><div>Default Shift</div><div>T&amp;A Method</div><div>Status</div><div></div></div>
+      <div class="admin-row head" style="grid-template-columns:${EMP_ROW_COLS};"><div>Employee #</div><div>Name</div><div>Email</div><div>Pay Group</div><div>Job Assignment(s)</div><div>Default Shift</div><div>T&amp;A Method</div><div>Paid By</div><div>Status</div><div></div></div>
       ${rows || `<div style="padding:16px 18px;font-size:12px;color:var(--ink-muted);">No Employees on file yet in CG_Employees &mdash; add the first one below.</div>`}
     </div>
     <div id="empEditMsg" style="font-size:11.5px;margin-bottom:10px;min-height:14px;"></div>
     <div class="panel">
       <h3><span>&#10010;</span>Add an Employee</h3>
-      <div class="panel-sub" style="margin-bottom:12px;">Job Assignment(s) is recorded as-is for payroll purposes only &mdash; CG Time doesn't interpret it. If someone holds more than one, separate them with a comma (e.g. "01, 03"). Default Shift pre-fills this Employee's days in Time Entry &mdash; add Shifts first from the Shifts tab if the list below is empty. Email is the Concept Group address they sign in to Microsoft 365 with &mdash; needed for the CG Time Attendance phone app; leave it blank if they won't use it. T&amp;A Method is how their time is recorded: Biometric (the scanner, the default), Mobile (the CG Time Attendance phone app &mdash; only Mobile Employees can clock in there), Manual (entered by a supervisor in Time Entry) or N/A (not on time &amp; attendance &mdash; left out of Attendance, Time Exceptions and the Daily Report).</div>
+      <div class="panel-sub" style="margin-bottom:12px;">Job Assignment(s) is recorded as-is for payroll purposes only &mdash; CG Time doesn't interpret it. If someone holds more than one, separate them with a comma (e.g. "01, 03"). Default Shift pre-fills this Employee's days in Time Entry &mdash; add Shifts first from the Shifts tab if the list below is empty. Email is the Concept Group address they sign in to Microsoft 365 with &mdash; needed for the CG Time Attendance phone app; leave it blank if they won't use it. T&amp;A Method is how their time is recorded: Biometric (the scanner, the default), Mobile (the CG Time Attendance phone app &mdash; only Mobile Employees can clock in there), Manual (entered by a supervisor in Time Entry) or N/A (not on time &amp; attendance &mdash; left out of Attendance, Time Exceptions and the Daily Report). Paid By is Hours (the default &mdash; paid from their hours) or Salary (a straight salary: their time still counts for attendance, but their hours are left out of the Payroll CSV).</div>
       <div class="admin-form">
         <div class="filter-field"><label>Employee #</label><input type="text" id="empNewNumber" placeholder="e.g. CSW0158"></div>
         <div class="filter-field"><label>Name</label><input type="text" id="empNewName" placeholder="e.g. Kila Ravi"></div>
@@ -4128,6 +4145,9 @@ function renderEmployeesTab(){
         </div>
         <div class="filter-field"><label>T&amp;A Method</label>
           <select id="empNewMethod">${attendanceMethodOptionsHtml("")}</select>
+        </div>
+        <div class="filter-field"><label>Paid By</label>
+          <select id="empNewPaidBy">${paidByOptionsHtml("")}</select>
         </div>
         <div><button class="admin-submit" id="empAddBtn">+ Add Employee</button></div>
       </div>
@@ -4176,6 +4196,7 @@ async function saveEmployeeEdit(itemId, rowEl){
   const jobs = rowEl.querySelector(".emp-edit-jobs").value.trim();
   const defaultShift = rowEl.querySelector(".emp-edit-shift").value;
   const method = CG.attendanceMethod(rowEl.querySelector(".emp-edit-method").value);
+  const paidBy = PayrollApproval.paidBy({ PaidBy: rowEl.querySelector(".emp-edit-paidby").value });
   const active = rowEl.querySelector(".emp-edit-active").checked;
   if(!name){
     reportRowMsg(msgEl, "Name is required.", true);
@@ -4196,6 +4217,8 @@ async function saveEmployeeEdit(itemId, rowEl){
   if(email !== cleanEmployeeEmail(existing && existing.fields.Email)) fields.Email = email;
   // Same for AttendanceMethod: only sent when it actually changes.
   if(method !== CG.attendanceMethod(existing && existing.fields)) fields.AttendanceMethod = method;
+  // Same for PaidBy.
+  if(paidBy !== PayrollApproval.paidBy(existing && existing.fields)) fields.PaidBy = paidBy;
   try{
     await graphUpdateItem("CG_Employees", itemId, fields);
     allEmployees = await fetchAllListItems("CG_Employees");
@@ -4217,6 +4240,7 @@ async function addEmployee(){
   const jobs = document.getElementById("empNewJobs").value.trim();
   const defaultShift = document.getElementById("empNewShift").value;
   const method = CG.attendanceMethod(document.getElementById("empNewMethod").value);
+  const paidBy = PayrollApproval.paidBy({ PaidBy: document.getElementById("empNewPaidBy").value });
   if(!num || !name){
     reportRowMsg(msgEl, "Employee # and Name are required.", true);
     return;
@@ -4238,6 +4262,8 @@ async function addEmployee(){
   // Blank already means Biometric, so only a different choice is written —
   // adding Employees keeps working before the AttendanceMethod column exists.
   if(method !== CG.ATTENDANCE_METHOD_DEFAULT) fields.AttendanceMethod = method;
+  // Blank means Hours too, so PaidBy is only written for a salaried Employee.
+  if(paidBy !== PayrollApproval.PAID_BY.HOURS) fields.PaidBy = paidBy;
   try{
     await graphCreateItem("CG_Employees", fields);
     allEmployees = await fetchAllListItems("CG_Employees");
@@ -5952,7 +5978,7 @@ let payFilters = { periodKey: "", payGroup: "" };
 // Group only (the unit Payroll is approved, exported and closed in).
 function payrollSummaryForPeriod(key, payGroup){
   const period = findPeriodByKey(key);
-  if(!period) return { period: null, rows: [], grandTotal: 0 };
+  if(!period) return { period: null, rows: [], salaried: [], grandTotal: 0 };
   // By date, not by the PayNumber stamped on each record: Pay #s repeat
   // every year, so the same number would pull in last year's days too.
   const ppStart = (period.fields.PPEStart||"").slice(0,10);
@@ -5962,7 +5988,7 @@ function payrollSummaryForPeriod(key, payGroup){
     return d && d >= ppStart && d <= ppEnd;
   });
   const pg = String(payGroup||"").toUpperCase();
-  const rows = allEmployees
+  const allRows = allEmployees
     .filter(emp => !pg || (emp.fields.PayGroup||"").toUpperCase() === pg)
     .sort((a,b)=>(a.fields.Title||"").localeCompare(b.fields.Title||"")).map(emp => {
     const empRecords = records.filter(r => (r.fields.EmployeeNumber||"").toLowerCase() === (emp.fields.EmployeeNumber||"").toLowerCase());
@@ -5979,8 +6005,15 @@ function payrollSummaryForPeriod(key, payGroup){
     });
     return { employee: emp, hours, days };
   });
+  // Salaried Employees (Paid By = Salary) get a straight salary, so their
+  // hours are ignored for pay: kept apart from `rows`, which is exactly
+  // what the Payroll CSV exports, what the approval fingerprint covers
+  // and what the hours total counts. Their time still counts for
+  // attendance everywhere else.
+  const salaried = allRows.filter(r => PayrollApproval.isSalaried(r.employee.fields));
+  const rows = allRows.filter(r => !PayrollApproval.isSalaried(r.employee.fields));
   const grandTotal = rows.reduce((s,r)=>s+r.hours, 0);
-  return { period, rows, grandTotal };
+  return { period, rows, salaried, grandTotal };
 }
 
 // Job# on the export: the first Job Assignment (see note above).
@@ -6017,13 +6050,13 @@ function currentUserEmail(){
 
 // Everything the Payroll tab needs to know about one Pay Group this period.
 function payrollGroupState(period, code){
-  const { rows, grandTotal } = payrollSummaryForPeriod(periodKey(period), code);
+  const { rows, salaried, grandTotal } = payrollSummaryForPeriod(periodKey(period), code);
   const fp = payrollFingerprint(rows);
   const record = allPayrollApprovals ? PayrollApproval.findRecord(allPayrollApprovals, periodKey(period), code) : null;
   const status = PayrollApproval.status(record, fp);
   const pgItem = payGroupItem(code);
   return {
-    code, rows, grandTotal, fingerprint: fp, record, status, pgItem,
+    code, rows, salaried, grandTotal, fingerprint: fp, record, status, pgItem,
     approvers: PayrollApproval.parseApprovers(pgItem ? pgItem.fields.Approvers : ""),
     isApprover: PayrollApproval.isApprover(pgItem, currentUserEmail()),
     closedButDiffers: PayrollApproval.closedButDiffers(record, fp),
@@ -6066,7 +6099,7 @@ function renderEmployeePayrollTab(){
     const period = findPeriodByKey(payFilters.periodKey);
     if(!period || !payFilters.payGroup) return;
     const st = payrollGroupState(period, payFilters.payGroup);
-    openDocInNewTab(buildPayrollSummaryDocHtml(period, st.rows, st.grandTotal, st));
+    openDocInNewTab(buildPayrollSummaryDocHtml(period, st.rows, st.grandTotal, st, st.salaried));
   });
   document.getElementById("payCsvBtn").addEventListener("click", downloadPayrollForSelection);
 
@@ -6110,7 +6143,7 @@ function renderEmployeePayrollBody(){
     return `
       <tr class="pay-pg-row${s.code === payFilters.payGroup ? " selected" : ""}" data-pg="${esc(s.code)}">
         <td><b>${esc(s.code)}</b></td>
-        <td>${s.rows.length}</td>
+        <td>${s.rows.length}${s.salaried.length ? ` <span style="color:var(--ink-muted);font-size:11px;">+ ${s.salaried.length} salaried</span>` : ""}</td>
         <td class="hrs">${s.grandTotal.toFixed(2)}</td>
         <td>${payStatusBadge(s.status)}</td>
         <td style="font-size:11.5px;color:var(--ink-muted);">${who}</td>
@@ -6165,7 +6198,7 @@ function payrollGroupPanelHtml(period, s, setupMissing){
       notes.push(`<span class="pay-note">Only ${esc(s.code)}'s approvers can approve or close: ${esc(s.approvers.join(", "))}.</span>`);
     }else{
       if(s.status === "Pending" || s.status === "Changed"){
-        buttons += `<button class="admin-submit" id="payApproveBtn"${s.rows.length ? "" : " disabled"}>&#10003; Approve ${esc(s.code)} timesheets</button>`;
+        buttons += `<button class="admin-submit" id="payApproveBtn"${(s.rows.length || s.salaried.length) ? "" : " disabled"}>&#10003; Approve ${esc(s.code)} timesheets</button>`;
       }
       if(s.status === "Approved"){
         const why = PayrollApproval.closeBlockReason(s.status, period, todayStr());
@@ -6184,11 +6217,21 @@ function payrollGroupPanelHtml(period, s, setupMissing){
       <td>${r.days.length}</td>
       <td class="hrs">${r.hours.toFixed(2)}</td>
     </tr>`).join("");
+  // Salaried Employees: shown so nobody wonders where they've gone, but
+  // greyed out, not totalled and not exported.
+  const salariedRows = s.salaried.map(r => `
+    <tr style="color:var(--ink-muted);" title="Paid By Salary — a straight salary, so these hours are for attendance only. Not in the Payroll CSV or the hours total.">
+      <td>${esc(r.employee.fields.EmployeeNumber||"—")}</td>
+      <td>${esc(r.employee.fields.Title||"—")}${r.employee.fields.IsActive === false ? ' <span style="font-size:11px;">(inactive)</span>' : ""} <span style="font-size:11px;">&middot; Salaried &mdash; not exported</span></td>
+      <td>${esc(payrollJobFor(r.employee)||"—")}</td>
+      <td>${r.days.length}</td>
+      <td class="hrs" style="text-decoration:line-through;">${r.hours.toFixed(2)}</td>
+    </tr>`).join("");
 
   return `
     <div class="panel" style="margin-bottom:16px;">
       <h3><span>&#127970;</span>${esc(s.code)}${s.pgItem && s.pgItem.fields.Label && s.pgItem.fields.Label !== s.code ? ` <span style="font-weight:400;color:var(--ink-muted);">${esc(s.pgItem.fields.Label)}</span>` : ""} &nbsp;${payStatusBadge(s.status)}</h3>
-      <div class="panel-sub">${s.rows.length} employee${s.rows.length===1?"":"s"} &middot; ${s.grandTotal.toFixed(2)} total hours to pay</div>
+      <div class="panel-sub">${s.rows.length} employee${s.rows.length===1?"":"s"} &middot; ${s.grandTotal.toFixed(2)} total hours to pay${s.salaried.length ? ` &middot; ${s.salaried.length} salaried (not exported)` : ""}</div>
       ${notes.map(n => `<div class="pay-note" style="margin-top:6px;">${n}</div>`).join("")}
       ${buttons ? `<div class="pay-actions">${buttons}</div>` : ""}
       <div id="payActionMsg" style="font-size:11.5px;margin-top:8px;min-height:14px;"></div>
@@ -6196,7 +6239,7 @@ function payrollGroupPanelHtml(period, s, setupMissing){
     <div class="panel">
       <table>
         <thead><tr><th>Employee #</th><th>Name</th><th>Job #</th><th>Days</th><th>Hours to Pay</th></tr></thead>
-        <tbody>${bodyRows || '<tr><td colspan="5">No Employees in this Pay Group.</td></tr>'}</tbody>
+        <tbody>${(bodyRows + salariedRows) || '<tr><td colspan="5">No Employees in this Pay Group.</td></tr>'}</tbody>
       </table>
     </div>
   `;
@@ -6224,7 +6267,8 @@ async function approvePayGroup(period, code){
     if(s.status === "Closed"){ renderEmployeePayrollBody(); return; }
     const ok = await cgConfirm(
       `Approve ${code}'s timesheets for ${periodLabel(period)}?\n\n` +
-      `${s.rows.length} employee${s.rows.length===1?"":"s"} · ${s.grandTotal.toFixed(2)} hours to pay.\n\n` +
+      `${s.rows.length} employee${s.rows.length===1?"":"s"} · ${s.grandTotal.toFixed(2)} hours to pay.` +
+      (s.salaried.length ? ` ${s.salaried.length} salaried employee${s.salaried.length===1?"":"s"} not included (paid a straight salary).` : "") + `\n\n` +
       `If any of these timesheets change after this, the approval lapses and they'll need approving again.`,
       { title: "Approve timesheets", okLabel: "Approve" }
     );
@@ -6280,7 +6324,7 @@ async function closePayGroupPeriod(period, code){
     const f = s.record.fields;
     const ok = await cgConfirm(
       `Close ${periodLabel(period)} for ${code}?\n\n` +
-      `${s.rows.length} employee${s.rows.length===1?"":"s"}' timesheets for ${fmtDateDMY(period.fields.PPEStart)} to ${fmtDateDMY(period.fields.PPEEnd)} will be LOCKED and can never be changed again in CG Time. This can't be undone — any later corrections go into the next Pay Period.` +
+      `${s.rows.length + s.salaried.length} employee${(s.rows.length + s.salaried.length)===1?"":"s"}' timesheets for ${fmtDateDMY(period.fields.PPEStart)} to ${fmtDateDMY(period.fields.PPEEnd)} will be LOCKED and can never be changed again in CG Time. This can't be undone — any later corrections go into the next Pay Period.` +
       (f.DownloadedOn ? "" : `\n\nNote: the Payroll CSV hasn't been downloaded for this approval yet.`),
       { title: "Close Pay Period", okLabel: "Close and lock" }
     );
@@ -6289,7 +6333,9 @@ async function closePayGroupPeriod(period, code){
     await graphUpdateItem("CG_PayrollApprovals", s.record.id, {
       Status: PayrollApproval.STATUS.CLOSED,
       ClosedBy: currentUserLabel(), ClosedByEmail: currentUserEmail(), ClosedOn: PayrollApproval.stamp(),
-      Employees: s.rows.map(r => r.employee.fields.EmployeeNumber).join(", "),
+      // Everyone in the Pay Group, salaried included: closing locks their
+      // timesheets too, even though their hours weren't exported.
+      Employees: s.rows.concat(s.salaried).map(r => r.employee.fields.EmployeeNumber).join(", "),
     });
     await reloadPayrollApprovals();
     renderEmployeePayrollBody();
@@ -7514,7 +7560,8 @@ function downloadExceptionsCsv(exceptions){
    FILTER()-out-zero-hour-days behaviour. Everything except the
    first six columns is left blank, exactly as the source file does.
    ============================================================ */
-function buildPayrollSummaryDocHtml(period, rows, grandTotal, st){
+function buildPayrollSummaryDocHtml(period, rows, grandTotal, st, salaried){
+  salaried = salaried || [];
   const af = (st && st.record) ? st.record.fields : {};
   const approvalLine = !st ? "" :
     st.status === "Closed" ? `Approved by ${esc(af.ApprovedBy||"—")} on ${esc(PayrollApproval.displayStamp(af.ApprovedOn))} &middot; Closed by ${esc(af.ClosedBy||"—")} on ${esc(PayrollApproval.displayStamp(af.ClosedOn))}` :
@@ -7548,7 +7595,7 @@ function buildPayrollSummaryDocHtml(period, rows, grandTotal, st){
 <div class="meta-row">
   <div><b>Pay Period:</b> ${esc(fmtDateDMY((period.fields.PPEStart||"").slice(0,10)))} to ${esc(fmtDateDMY((period.fields.PPEEnd||"").slice(0,10)))}</div>
   <div><b>Pay Date:</b> ${esc(fmtDateDMY((period.fields.PayDate||"").slice(0,10))) || "—"}</div>
-  <div><b>Employees:</b> ${rows.length}</div>
+  <div><b>Employees:</b> ${rows.length}${salaried.length ? ` (+ ${salaried.length} salaried, not exported)` : ""}</div>
   ${st ? `<div><b>Status:</b> ${approvalLine}</div>` : ""}
 </div>
 
@@ -7562,6 +7609,19 @@ function buildPayrollSummaryDocHtml(period, rows, grandTotal, st){
 <div class="summary-row">
   <div><b>Total Hours to Pay:</b> ${grandTotal.toFixed(2)}</div>
 </div>
+${salaried.length ? `
+<div class="doc-sub" style="margin-top:18px;">Salaried &mdash; not exported</div>
+<div style="font-size:11px;color:#666;margin-bottom:6px;">Paid a straight salary: hours recorded for attendance only, not included in the total or the Payroll CSV.</div>
+<table class="rpt-table">
+  <thead><tr><th>Employee #</th><th>Name</th><th>Pay Group</th><th style="text-align:right">Hours recorded</th></tr></thead>
+  <tbody>${salaried.map(r => `
+    <tr style="color:#666;">
+      <td>${esc(r.employee.fields.EmployeeNumber) || "—"}</td>
+      <td>${esc(r.employee.fields.Title) || "—"}</td>
+      <td>${esc(r.employee.fields.PayGroup) || "—"}</td>
+      <td style="text-align:right">${r.hours.toFixed(2)}</td>
+    </tr>`).join("")}</tbody>
+</table>` : ""}
 
 <div class="footer-stamp">Generated ${esc(fmtDateDMY(todayStr()))} &middot; CG Time</div>
 
