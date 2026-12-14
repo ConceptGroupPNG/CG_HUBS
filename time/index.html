@@ -12,6 +12,9 @@
 <script src="../shared/cg-core.js"></script>
 <script src="timesheet-import.js"></script>
 <script src="payroll-approval.js"></script>
+<script src="../shared/png-payroll-rules.js"></script>
+<script src="../shared/png-payroll.js"></script>
+<script src="payroll-setup.js"></script>
 <script>
   // Phone view (Nov 2026): on a phone CG Time shows just the two Dashboard
   // tabs, in a one-column layout. Set here, before the page is drawn.
@@ -1130,7 +1133,7 @@ async function graphDeleteItem(listName, itemId){
 }
 
 function siteIdForList(listName){
-  if(TIME_SITE_LISTS.has(listName)) return timeSiteId;
+  if(TIME_SITE_LISTS.has(listName) || PayrollSetup.isPayList(listName)) return timeSiteId;
   if(!siteId) throw new Error(`The ${listName} list is on the Concept_CSA site, which your account doesn't have access to.`);
   return siteId;
 }
@@ -2886,6 +2889,9 @@ function payGroupCountryOptionsHtml(selected){
   return opts.map(([code, name]) => `<option value="${esc(code)}" ${code===sel?"selected":""}>${esc(name)} (${esc(code)})</option>`).join("");
 }
 function payGroupSaveError(err){
+  if(/Field 'Overtime' is not recognized/i.test(err && err.message || "")){
+    return "the CG_PayGroups list has no Overtime column yet. Run setup/Setup-Payroll.ps1 (see the pull request), then try again.";
+  }
   if(/Field 'PayMaster' is not recognized/i.test(err && err.message || "")){
     return "the CG_PayGroups list has no PayMaster column yet. Add a column named PayMaster (Multiple lines of text, plain text) to CG_PayGroups, then try again.";
   }
@@ -2903,7 +2909,7 @@ function payGroupSaveError(err){
    DRW = Driftwood) — used on Employees and carried through to the
    Payroll export, never interpreted further by CG Time itself.
    ============================================================ */
-const PG_ROW_COLS = "1fr 1.6fr 1.2fr 2.2fr 2fr .8fr .9fr";
+const PG_ROW_COLS = "1fr 1.5fr 1.2fr 2fr 1.8fr 1.1fr .8fr .9fr";
 function renderPayGroupsTab(){
   const container = document.getElementById("empTabContent");
   const sorted = allPayGroups.slice().sort((a,b)=>(a.fields.Title||"").localeCompare(b.fields.Title||""));
@@ -2917,6 +2923,7 @@ function renderPayGroupsTab(){
         <div><select class="pg-country" data-pg-id="${esc(g.id)}" title="Which country's public holidays apply to this Pay Group's Employees">${payGroupCountryOptionsHtml(f.Country)}</select></div>
         <div><input type="text" class="pg-approvers" data-pg-id="${esc(g.id)}" value="${esc(PayrollApproval.formatApprovers(f.Approvers))}" placeholder="name@concept.com.pg; …" title="Who may approve this Pay Group's timesheets, download its Payroll CSV and close its Pay Period — email addresses, separated by ; or ," style="width:100%;box-sizing:border-box;font-size:12px;padding:5px 7px;border:1px solid var(--hairline);border-radius:6px;"></div>
         <div><input type="text" class="pg-paymaster" data-pg-id="${esc(g.id)}" value="${esc(PayrollApproval.formatApprovers(f.PayMaster))}" placeholder="name@concept.com.pg" title="Who prepares this Pay Group's payroll (email address) — usually not one of its approvers" style="width:100%;box-sizing:border-box;font-size:12px;padding:5px 7px;border:1px solid var(--hairline);border-radius:6px;">${payMasterOverlap(f) ? `<div style="font-size:10.5px;color:var(--status-warning);margin-top:3px;" title="The same person both prepares and approves this Pay Group's payroll. Allowed, but two different people is safer.">&#9888; also an approver</div>` : ""}</div>
+        <div><select class="pg-overtime" data-pg-id="${esc(g.id)}" title="Approved only: hours past the overtime threshold are paid as overtime only once approved. Not paid: every hour is paid at the ordinary rate.">${["Approved only","Not paid"].map(o => `<option ${o===(f.Overtime === "Not paid" ? "Not paid" : "Approved only")?"selected":""}>${o}</option>`).join("")}</select></div>
         <div class="res-active ${active?"yes":"no"}">${active?"Active":"Inactive"}</div>
         <div><button class="admin-toggle ${active?"deactivate":"activate"}" data-toggle-id="${esc(g.id)}" data-next="${active?"false":"true"}">${active?"Deactivate":"Activate"}</button></div>
       </div>
@@ -2925,10 +2932,10 @@ function renderPayGroupsTab(){
   container.innerHTML = `
     <div class="panel" style="margin-bottom:16px;">
       <h3><span>&#127970;</span>Pay Groups</h3>
-      <div class="panel-sub">The legal entities Employees are paid under &mdash; e.g. IVA (Ivalisa Investment), CS (Concept Software), DRW (Driftwood). Add a row here whenever a new Pay Group is needed; no code change required. Writes straight to CG_PayGroups. Country decides which public holidays (from PSP HUB) apply to the Pay Group's Employees &mdash; blank means Papua New Guinea; changing it saves straight away. Payroll approvers (email addresses) are the only people who can approve the Pay Group's timesheets on Payroll &rarr; Hours, download its Payroll CSV and close its Pay Period. The Pay Master (email address) prepares the Pay Group's payroll &mdash; usually a different person from the approvers. Changes save when you leave the box.</div>
+      <div class="panel-sub">The legal entities Employees are paid under &mdash; e.g. IVA (Ivalisa Investment), CS (Concept Software), DRW (Driftwood). Add a row here whenever a new Pay Group is needed; no code change required. Writes straight to CG_PayGroups. Country decides which public holidays (from PSP HUB) apply to the Pay Group's Employees &mdash; blank means Papua New Guinea; changing it saves straight away. Payroll approvers (email addresses) are the only people who can approve the Pay Group's timesheets on Payroll &rarr; Hours, download its Payroll CSV and close its Pay Period. The Pay Master (email address) prepares the Pay Group's payroll &mdash; usually a different person from the approvers. Overtime: <b>Approved only</b> pays hours past the overtime threshold as overtime only once approved; <b>Not paid</b> pays every hour at the ordinary rate. After changing a Pay Master or approvers, run setup/Setup-Payroll.ps1 again so the Pay Group's pay lists are locked to the right people. Changes save when you leave the box.</div>
     </div>
     <div class="res-table-wrap" style="margin-bottom:16px;">
-      <div class="admin-row head" style="grid-template-columns:${PG_ROW_COLS};"><div>Code</div><div>Label</div><div>Country (holidays)</div><div>Payroll approvers</div><div>Pay Master</div><div>Status</div><div></div></div>
+      <div class="admin-row head" style="grid-template-columns:${PG_ROW_COLS};"><div>Code</div><div>Label</div><div>Country (holidays)</div><div>Payroll approvers</div><div>Pay Master</div><div>Overtime</div><div>Status</div><div></div></div>
       ${rows || `<div style="padding:16px 18px;font-size:12px;color:var(--ink-muted);">No Pay Groups on file yet in CG_PayGroups &mdash; add the first one below (e.g. IVA).</div>`}
     </div>
     <div class="panel">
@@ -2952,6 +2959,9 @@ function renderPayGroupsTab(){
   });
   container.querySelectorAll(".pg-approvers[data-pg-id]").forEach(inp => {
     inp.addEventListener("change", () => savePayGroupApprovers(inp.getAttribute("data-pg-id"), inp.value));
+  });
+  container.querySelectorAll(".pg-overtime[data-pg-id]").forEach(sel => {
+    sel.addEventListener("change", () => savePayGroupField(sel.getAttribute("data-pg-id"), { Overtime: sel.value }, "Overtime setting saved."));
   });
   container.querySelectorAll(".pg-paymaster[data-pg-id]").forEach(inp => {
     inp.addEventListener("change", () => savePayGroupPayMaster(inp.getAttribute("data-pg-id"), inp.value));
@@ -3004,6 +3014,19 @@ function payMasterOverlap(f){
   const approvers = PayrollApproval.parseApprovers(f.Approvers);
   return PayrollApproval.parseApprovers(f.PayMaster).some(e => approvers.includes(e));
 }
+async function savePayGroupField(itemId, fields, okText){
+  try{
+    await graphUpdateItem("CG_PayGroups", itemId, fields);
+    allPayGroups = await fetchAllListItems("CG_PayGroups");
+    renderPayGroupsTab();
+    reportRowMsg(document.getElementById("pgAddMsg"), okText, false);
+  }catch(err){
+    console.error(err);
+    renderPayGroupsTab();
+    reportRowMsg(document.getElementById("pgAddMsg"), `Couldn't save — ${payGroupSaveError(err)}`, true);
+  }
+}
+
 async function savePayGroupPayMaster(itemId, text){
   const raw = String(text||"").trim();
   const tidy = PayrollApproval.formatApprovers(raw);
@@ -3936,6 +3959,9 @@ const EMPLOYEES_TAB_FILTER_RESETS = {
   "attendance": () => { attFilters = { periodKey: "" }; },
   "time-exceptions": () => { timeExFilters = { periodKey: "all" }; timeExTypeFilter = "all"; },
   "hours": () => { payFilters = { periodKey: "", payGroup: "" }; },
+  "employee-pay": () => { epFilters = { payGroup: "", employeeNumber: "" }; },
+  "results": () => { resFilters = { periodKey: "", payGroup: "", open: "" }; },
+  "pay-codes": () => { editingPayCodeId = null; },
   "locations": () => { locFilters = { employeeSearch: "" }; editingLocationId = null; confirmDeleteLocationId = null; },
 };
 function resetEmployeesTabFilters(tabKey){
@@ -3958,9 +3984,10 @@ const EMPLOYEES_TABS = [
 // built and say what they will do. Like Settings, these draw into
 // #empTabContent, so only one of the three pages holds it at a time.
 const PAYROLL_TABS = [
+  { key: "employee-pay", label: "Employee Pay", render: () => renderEmployeePayTab() },
   { key: "entries", label: "Entries", render: () => renderPayrollComingSoonTab("entries") },
   { key: "hours", label: "Hours", render: () => renderEmployeePayrollTab() },
-  { key: "results", label: "Results", render: () => renderPayrollComingSoonTab("results") },
+  { key: "results", label: "Results", render: () => renderPayrollResultsTab() },
   { key: "bank-file", label: "Bank File", render: () => renderPayrollComingSoonTab("bank-file") },
   { key: "payslips", label: "Payslips", render: () => renderPayrollComingSoonTab("payslips") },
 ];
@@ -3975,6 +4002,7 @@ const SETTINGS_TABS = [
   { key: "locations", label: "Locations", render: () => renderLocationsTab() },
   { key: "calendar", label: "Calendar", render: () => renderEmployeeCalendarTab() },
   { key: "pay-groups", label: "Pay Groups", render: () => renderPayGroupsTab() },
+  { key: "pay-codes", label: "Pay Codes", render: () => renderPayCodesTab() },
 ];
 let settingsActiveTab = "shifts";
 
@@ -4036,14 +4064,13 @@ function renderPayrollHub(){
       renderPayrollHub();
     });
   });
-  const active = PAYROLL_TABS.find(t => t.key === payrollActiveTab) || PAYROLL_TABS[1];
+  const active = PAYROLL_TABS.find(t => t.key === payrollActiveTab) || PAYROLL_TABS.find(t => t.key === "hours");
   active.render();
 }
 
 // What each Payroll Tab still being built will do.
 const PAYROLL_COMING_SOON = {
   "entries": { icon: "&#9998;", title: "Entries", text: "This pay's one-off items: overtime approvals, one-off allowances and deductions, leave taken, loan advances and extra repayments. Standing pay details (salary, tax, super, bank, recurring allowances and deductions, loans) will be kept per Employee." },
-  "results": { icon: "&#128202;", title: "Results", text: "The calculated pay for each Employee, updating as you make changes: gross, deductions, super, tax and nett, with totals for the Pay Group, the change from last pay, and warnings to check before approving." },
   "bank-file": { icon: "&#127974;", title: "Bank File", text: "The Westpac QuickPay file for the Pay Group, ready to send, with the pre-filled lodgement form, and a cash list with the note-and-coin breakdown for anyone paid in cash." },
   "payslips": { icon: "&#9993;", title: "Payslips", text: "Each Employee's payslip as a password-protected PDF, emailed from the payslips mailbox once the pay is approved. The Pay Period is closed after they've gone out." },
 };
@@ -7847,5 +7874,7 @@ tick(); setInterval(tick,1000);
    ============================================================ */
 initAuth();
 </script>
+<!-- Payroll screens (Pay Codes, Employee Pay, Results): uses the helpers above. -->
+<script src="payroll-ui.js"></script>
 </body>
 </html>
