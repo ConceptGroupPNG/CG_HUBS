@@ -10,7 +10,10 @@
                                   rate, tax, super, payment method, bank
      CG_Pay_<PG>_Items            recurring allowances / deductions
      CG_Pay_<PG>_Loans            staff loans being paid off
-   The three CG_Pay_<PG>_ lists are separate for each Pay Group and locked
+     CG_Pay_<PG>_Entries          this pay's one-offs: overtime approved,
+                                  one-off allowances / deductions, leave taken
+     CG_Pay_<PG>_Leave            opening leave balances (REC, SLFP, LSL, TOIL)
+   The CG_Pay_<PG>_ lists are separate for each Pay Group and locked
    (setup/Setup-Payroll.ps1) to that Pay Group's Pay Master, its approvers
    and the "CG Time Payroll Admins" group. CG Time shows a Pay Group's pay
    only if SharePoint lets the signed-in person read its lists.
@@ -32,9 +35,10 @@
   // name is safe in a URL.
   function listsFor(payGroup) {
     const pg = up(payGroup).replace(/[^A-Z0-9]/g, "");
-    return { employees: `CG_Pay_${pg}_Employees`, items: `CG_Pay_${pg}_Items`, loans: `CG_Pay_${pg}_Loans` };
+    return { employees: `CG_Pay_${pg}_Employees`, items: `CG_Pay_${pg}_Items`, loans: `CG_Pay_${pg}_Loans`,
+      entries: `CG_Pay_${pg}_Entries`, leave: `CG_Pay_${pg}_Leave` };
   }
-  function isPayList(listName) { return listName === CODES_LIST || /^CG_Pay_[A-Z0-9]+_(Employees|Items|Loans)$/.test(String(listName)); }
+  function isPayList(listName) { return listName === CODES_LIST || /^CG_Pay_[A-Z0-9]+_(Employees|Items|Loans|Entries|Leave)$/.test(String(listName)); }
 
   // ---------- pay codes ---------------------------------------------
   // Types follow aPay/Alesco, so codes read the same on both systems
@@ -123,34 +127,110 @@
     return true;
   }
 
-  // Hours for the engine. Overtime (CG_PayGroups.Overtime):
-  //   "Not paid"      - every hour at the ordinary rate (Driftwood today)
-  //   "Approved only" - extra hours are paid as overtime only once approved
-  //                     on Entries. Until approvals exist they are paid at
-  //                     the ordinary rate and reported as pending.
-  function hoursFor(days, overtimePolicy, engine, rules) {
-    const total = r2((days || []).reduce((s, d) => s + num(d.hours), 0));
-    const split = engine.splitHours(days || [], rules);
-    const extra = r2(split.overtime + split.sunday + split.publicHoliday);
-    return {
-      hours: { ordinary: total, overtime: 0, sunday: 0, publicHoliday: 0 },
-      pendingOvertime: overtimePolicy === "Approved only" ? extra : 0,
-      warnings: split.warnings,
-    };
+  // ---------- dates -----------------------------------------------
+  const dayNum = d => Math.round(Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)) / 86400000);
+  const isoOf = n => new Date(n * 86400000).toISOString().slice(0, 10);
+  const weekdayOf = d => new Date(dayNum(d) * 86400000).getUTCDay();   // 0 = Sunday
+  // Working days from..to (inclusive): the Employee's work days (0-6,
+  // Sunday = 0), leaving out public holidays. Leave is counted this way.
+  function workingDays(from, to, workDays, holidays) {
+    if (!from || !to || day(to) < day(from)) return 0;
+    const wd = new Set(workDays && workDays.length ? workDays : [1, 2, 3, 4, 5]);
+    const ph = new Set(holidays || []);
+    let n = 0;
+    for (let k = dayNum(day(from)); k <= dayNum(day(to)); k++) { const iso = isoOf(k); if (wd.has(weekdayOf(iso)) && !ph.has(iso)) n++; }
+    return n;
+  }
+
+  // ---------- overtime ----------------------------------------------
+  // Overtime (CG_PayGroups.Overtime):
+  //   "Not paid"      - every hour at the ordinary rate (Driftwood)
+  //   "Approved only" - hours past 8 a day, rest-day and public-holiday
+  //                     hours are NOT paid unless approved on Entries;
+  //                     approved: overtime x1.5, rest day x2, public
+  //                     holiday OT100 (usual day + hours worked) or banked
+  //                     as TOIL (1 hour off for each hour worked).
+  // restDay: 0 = Sunday (default) or 6 = Saturday (s.52(3): by agreement).
+  // approved: { OT, REST, PH, phTreatment: "Pay" | "TOIL" } hours.
+  const OT_CODES = { OT: "Overtime x1.5", REST: "Rest day x2", PH: "Public holiday worked" };
+  function hoursFor(days, overtimePolicy, engine, rules, opts) {
+    const o = opts || {};
+    const r = withRestDay(rules, o.restDay);
+    const split = engine.splitHours(days || [], r, { publicHolidays: o.holidays || [] });
+    const phDaysWorked = split.days.filter(d => d.publicHoliday > 0).length;
+    if (overtimePolicy === "Not paid") {
+      const total = r2((days || []).reduce((s, d) => s + num(d.hours), 0));
+      return { hours: { ordinary: total, overtime: 0, sunday: 0, publicHoliday: 0 }, pending: { OT: 0, REST: 0, PH: 0 },
+        unpaid: 0, toilBanked: 0, phDaysWorked: 0, warnings: split.warnings, rules: r };
+    }
+    const a = o.approved || {};
+    const pending = { OT: split.overtime, REST: split.sunday, PH: split.publicHoliday };
+    const ot = r2(Math.min(num(a.OT), pending.OT)), rest = r2(Math.min(num(a.REST), pending.REST)), ph = r2(Math.min(num(a.PH), pending.PH));
+    const toil = a.phTreatment === "TOIL" ? ph : 0;
+    const unpaid = r2(pending.OT - ot + pending.REST - rest + pending.PH - ph);
+    return { hours: { ordinary: split.ordinary, overtime: ot, sunday: rest, publicHoliday: toil ? 0 : ph },
+      pending, unpaid, toilBanked: toil, phDaysWorked: toil ? phDaysWorked : 0, warnings: split.warnings, rules: r };
+  }
+  function withRestDay(rules, restDay) {
+    if (restDay == null || +restDay === 0) return rules;
+    return Object.assign({}, rules, { hours: Object.assign({}, rules.hours, { sundayDays: [+restDay] }) });
+  }
+
+  // ---------- leave ---------------------------------------------------
+  // Working days a year, accrued a little every day from the later of the
+  // start date and the opening balance's date (no maximum carried).
+  const LEAVE_TYPES = {
+    REC:  { label: "Recreation leave", perYear: 15, unit: "days" },
+    SLFP: { label: "Sick leave",       perYear: 9,  unit: "days" },
+    LSL:  { label: "Long service leave", perYear: 9, unit: "days" },
+    TOIL: { label: "Time off in lieu",  perYear: 0,  unit: "hours" },
+  };
+  const LEAVE_TAKEN_CODES = ["REC", "SLFP", "LSL", "TOIL", "LWOP"];
+  // Balance of one leave type as at a date.
+  //   pay      CG_Pay_<PG>_Employees fields (StartDate, EmploymentStatus)
+  //   opening  CG_Pay_<PG>_Leave item for this type, or null
+  //   entries  all this Employee's CG_Pay_<PG>_Entries (any period)
+  //   asAt     YYYY-MM-DD
+  //   hoursPerDay  for TOIL taken in days
+  function leaveBalance(type, pay, opening, entries, asAt, hoursPerDay) {
+    const t = LEAVE_TYPES[type]; if (!t) return null;
+    const pf = (pay && pay.fields) || pay || {};
+    const of = (opening && opening.fields) || opening || null;
+    const casual = String(pf.EmploymentStatus || "").toLowerCase() === "casual";
+    const from = of && of.AsAt ? day(of.AsAt) : (pf.StartDate ? day(pf.StartDate) : "");
+    if (!from) return { type, known: false, balance: 0, accrued: 0, taken: 0, opening: 0, from: "" };
+    const openingAmt = of ? num(of.Opening) : 0;
+    const days = Math.max(0, dayNum(day(asAt)) - dayNum(from));
+    const accrued = casual ? 0 : r2(t.perYear * days / 365);
+    let taken = 0, banked = 0;
+    for (const en of entries || []) {
+      const f = en.fields || en;
+      const d = day(f.FromDate || f.ToDate || "");
+      if (type === "TOIL" && f.EntryType === "Overtime" && up(f.Code) === "PH" && f.Treatment === "TOIL") {
+        const when = day(f.ToDate || f.FromDate || f.PeriodEnd || "");
+        if (!when || (when > from && when <= day(asAt))) banked += num(f.Hours);
+      }
+      if (f.EntryType !== "Leave" || up(f.Code) !== type || !d || d <= from || d > day(asAt)) continue;
+      taken += type === "TOIL" ? num(f.Days) * (hoursPerDay || 8) : num(f.Days);
+    }
+    return { type, known: true, opening: openingAmt, accrued: r2(accrued + banked), taken: r2(taken),
+      balance: r2(openingAmt + accrued + banked - taken), from, casual, unit: t.unit };
   }
 
   // Builds the engine's employee + period input for one Employee and
   // runs it. Returns the engine's payslip plus what CG Time adds: loan
-  // lines, problems that stop the pay being calculated, and notes.
+  // lines, overtime not paid, problems that stop the pay being
+  // calculated, and notes.
   //   emp        CG_Employees item
   //   pay        CG_Pay_<PG>_Employees item (or null: not set up yet)
   //   items      that Employee's CG_Pay_<PG>_Items
   //   loans      that Employee's CG_Pay_<PG>_Loans
   //   codes      code objects (codeFromItem), by code
   //   days       [{ date, hours }] hours to pay from the Hours tab
-  //   ctx        { periodStart, periodEnd, overtimePolicy, paidBy, engine, rules }
+  //   ctx        { periodStart, periodEnd, overtimePolicy, paidBy, engine, rules,
+  //                entries (this Employee's Entries for this period),
+  //                holidays [YYYY-MM-DD], workDays [0-6], hoursPerDay }
   function calculate(emp, pay, items, loans, codes, days, ctx) {
-    const ef = (emp && emp.fields) || {};
     const pf = (pay && pay.fields) || null;
     const problems = [], notes = [];
     if (!pf) return { problems: ["No pay details yet - set them up on Employee Pay."], notes, result: null };
@@ -171,18 +251,21 @@
     if (!e.resident) problems.push("Non-resident tax isn't set up in CG Time yet - calculate this person outside CG Time.");
 
     const byCode = codes || {};
+    const addByCode = (codeText, amount, oneOff) => {
+      const c = byCode[up(codeText)];
+      const tag = oneOff ? " (this pay)" : "";
+      if (!c) { problems.push(`Pay code ${codeText || "(blank)"} isn't on Settings -> Pay Codes.`); return; }
+      if (!c.active) { notes.push(`${c.code} is inactive on Settings -> Pay Codes, so it was left out.`); return; }
+      if (c.type === "Allowance") e.allowances.push({ code: c.code, label: c.description + tag, amount, taxable: c.taxable, cash: c.cash, superable: c.superable });
+      else if (c.type === "Deduction" && c.kind === "Sacrifice") e.sacrifices.push({ code: c.code, amount });
+      else if (c.type === "Deduction" && c.kind === "Loan" && !oneOff) notes.push(`${c.code} is a loan code: enter it on Loans, not as a recurring deduction.`);
+      else if (c.type === "Deduction") e.deductions.push({ code: c.code, kind: c.kind === "External" ? "external" : "internal", amount, label: c.description + tag });
+      else notes.push(`${c.code} (${c.type}) can't be added here, so it was left out.`);
+    };
     for (const it of items || []) {
       if (!itemApplies(it, ctx.periodStart, ctx.periodEnd)) continue;
       const f = it.fields || it;
-      const c = byCode[up(f.Code)];
-      const amount = r2(num(f.Amount));
-      if (!c) { problems.push(`Pay code ${f.Code || "(blank)"} isn't on Settings -> Pay Codes.`); continue; }
-      if (!c.active) { notes.push(`${c.code} is inactive on Settings -> Pay Codes, so it was left out.`); continue; }
-      if (c.type === "Allowance") e.allowances.push({ code: c.code, label: c.description, amount, taxable: c.taxable, cash: c.cash, superable: c.superable });
-      else if (c.type === "Deduction" && c.kind === "Sacrifice") e.sacrifices.push({ code: c.code, amount });
-      else if (c.type === "Deduction" && c.kind === "Loan") notes.push(`${c.code} is a loan code: enter it on Loans, not as a recurring deduction.`);
-      else if (c.type === "Deduction") e.deductions.push({ code: c.code, kind: c.kind === "External" ? "external" : "internal", amount, label: c.description });
-      else notes.push(`${c.code} (${c.type}) can't be a recurring item, so it was left out.`);
+      addByCode(f.Code, r2(num(f.Amount)), false);
     }
     const loanLines = [];
     for (const ln of loans || []) {
@@ -195,11 +278,51 @@
       e.deductions.push({ code: up(f.Code), kind: "internal", amount, label: c ? c.description : up(f.Code) });
     }
 
-    const h = hoursFor(days, ctx.overtimePolicy, ctx.engine, ctx.rules);
-    if (h.pendingOvertime > 0) notes.push(`${h.pendingOvertime.toFixed(2)} h past the overtime threshold paid at the ordinary rate: overtime approval isn't built yet.`);
-    if (problems.length) return { problems, notes, result: null, loanLines };
-    const result = ctx.engine.payslip(e, salaried ? {} : { hours: h.hours }, ctx.rules);
-    return { problems, notes: notes.concat(h.warnings || []), result, loanLines, pendingOvertime: h.pendingOvertime };
+    // This pay's Entries: one-offs, overtime approved, leave taken.
+    const approved = { OT: 0, REST: 0, PH: 0, phTreatment: "Pay" };
+    const leave = [];
+    for (const en of ctx.entries || []) {
+      const f = en.fields || en;
+      if (f.EntryType === "Allowance" || f.EntryType === "Deduction") addByCode(f.Code, r2(num(f.Amount)), true);
+      else if (f.EntryType === "Overtime" && OT_CODES[up(f.Code)]) {
+        approved[up(f.Code)] += num(f.Hours);
+        if (up(f.Code) === "PH" && f.Treatment === "TOIL") approved.phTreatment = "TOIL";
+      } else if (f.EntryType === "Leave" && LEAVE_TAKEN_CODES.includes(up(f.Code))) leave.push({ code: up(f.Code), days: num(f.Days) });
+    }
+
+    const holidays = ctx.holidays || [];
+    const h = salaried ? { hours: {}, pending: { OT: 0, REST: 0, PH: 0 }, unpaid: 0, toilBanked: 0, phDaysWorked: 0, warnings: [], rules: ctx.rules }
+      : hoursFor(days, ctx.overtimePolicy, ctx.engine, ctx.rules, { restDay: num(pf.RestDay === "Saturday" ? 6 : 0), holidays, approved });
+    if (h.unpaid > 0) notes.push(`${h.unpaid.toFixed(2)} h of overtime, rest-day or public-holiday hours not paid: not approved on Entries.`);
+    if (h.toilBanked > 0) notes.push(`${h.toilBanked.toFixed(2)} h banked as time off in lieu.`);
+
+    // Public holidays on a work day that weren't worked: usual pay
+    // (permanent / part-time hourly staff; salaried pay already covers them).
+    let phNotWorked = h.phDaysWorked;
+    if (!salaried) {
+      const worked = new Set((days || []).filter(d => num(d.hours) > 0).map(d => day(d.date)));
+      const wd = new Set(ctx.workDays && ctx.workDays.length ? ctx.workDays : [1, 2, 3, 4, 5]);
+      phNotWorked += holidays.filter(d => d >= day(ctx.periodStart) && d <= day(ctx.periodEnd) && wd.has(weekdayOf(d)) && !worked.has(d)).length;
+    }
+
+    // Leave taken this pay. Salaried: salary continues (LWOP takes days off).
+    // Hourly: each day paid at the usual day's hours x rate (REC at base -
+    // regular allowances keep being paid every pay anyway); LWOP unpaid.
+    let unpaidDays = 0;
+    const hpd = num(ctx.hoursPerDay) || 8;
+    for (const lv of leave) {
+      if (lv.code === "LWOP") { if (salaried) unpaidDays += lv.days; continue; }
+      if (salaried || !(lv.days > 0)) continue;
+      const label = { REC: "Recreation leave", SLFP: "Sick leave full pay", LSL: "Long service leave", TOIL: "Time off in lieu" }[lv.code];
+      e.allowances.push({ code: lv.code, label: `${label} ${lv.days} d x ${hpd} h`, amount: r2(lv.days * hpd * e.hourlyRate), taxable: true, cash: true, superable: true });
+    }
+
+    if (problems.length) return { problems, notes, result: null, loanLines, leave, overtime: h };
+    const period = salaried ? { unpaidDays } : { hours: h.hours, publicHolidaysNotWorked: phNotWorked };
+    const result = ctx.engine.payslip(e, period, h.rules || ctx.rules);
+    if (!salaried && num(pf.RestDay === "Saturday" ? 6 : 0) === 6)
+      result.lines.forEach(l => { if (l.code === "SUN") l.label = l.label.replace("Sunday", "Rest day (Saturday)"); });
+    return { problems, notes: notes.concat(h.warnings || []), result, loanLines, leave, overtime: h };
   }
 
   // Totals across a Pay Group's results (calculated Employees only).
@@ -239,6 +362,7 @@
   const api = {
     CODES_LIST, listsFor, isPayList, CODE_TYPES, DEDUCTION_KINDS, DEFAULT_CODES, codeFromItem,
     LOAN_STATUS, loanRepayment, loanBalance, itemApplies, hoursFor, calculate, totals, disbursements,
+    workingDays, OT_CODES, LEAVE_TYPES, LEAVE_TAKEN_CODES, leaveBalance,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else global.PayrollSetup = api;

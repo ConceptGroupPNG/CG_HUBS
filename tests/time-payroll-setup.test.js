@@ -14,7 +14,9 @@ const ctx = extra => Object.assign({ periodStart: "2026-11-30", periodEnd: "2026
 const EMP = { fields: { Title: "Test Person", EmployeeNumber: "XX0001", PayGroup: "XX" } };
 
 test("one set of locked lists per Pay Group; codes list is shared", () => {
-  assert.deepEqual(S.listsFor("drw"), { employees: "CG_Pay_DRW_Employees", items: "CG_Pay_DRW_Items", loans: "CG_Pay_DRW_Loans" });
+  assert.deepEqual(S.listsFor("drw"), { employees: "CG_Pay_DRW_Employees", items: "CG_Pay_DRW_Items", loans: "CG_Pay_DRW_Loans",
+    entries: "CG_Pay_DRW_Entries", leave: "CG_Pay_DRW_Leave" });
+  assert.equal(S.isPayList("CG_Pay_DRW_Entries"), true);
   assert.equal(S.isPayList("CG_Pay_CS_Loans"), true);
   assert.equal(S.isPayList("CG_PayCodes"), true);
   assert.equal(S.isPayList("CG_PayGroups"), false);
@@ -52,8 +54,94 @@ test("overtime 'Not paid': every hour at the ordinary rate, Sundays included", (
   const days = [{ date: "2026-12-01", hours: 11.5 }, { date: "2026-12-06", hours: 8 }]; // 6 Dec 2026 is a Sunday
   const h = S.hoursFor(days, "Not paid", engine, rules);
   assert.deepEqual(h.hours, { ordinary: 19.5, overtime: 0, sunday: 0, publicHoliday: 0 });
-  assert.equal(h.pendingOvertime, 0);
-  assert.equal(S.hoursFor(days, "Approved only", engine, rules).pendingOvertime, 11.5);   // 3.5 over 8 h + 8 Sunday
+  assert.equal(h.unpaid, 0);
+});
+
+test("overtime 'Approved only': extra hours aren't paid until approved; approved hours paid as overtime", () => {
+  const days = [{ date: "2026-12-01", hours: 11.5 }, { date: "2026-12-06", hours: 8 }]; // 6 Dec 2026 is a Sunday
+  const none = S.hoursFor(days, "Approved only", engine, rules);
+  assert.deepEqual(none.hours, { ordinary: 8, overtime: 0, sunday: 0, publicHoliday: 0 });
+  assert.deepEqual(none.pending, { OT: 3.5, REST: 8, PH: 0 });
+  assert.equal(none.unpaid, 11.5);
+  const some = S.hoursFor(days, "Approved only", engine, rules, { approved: { OT: 2, REST: 8 } });
+  assert.deepEqual(some.hours, { ordinary: 8, overtime: 2, sunday: 8, publicHoliday: 0 });
+  assert.equal(some.unpaid, 1.5);
+  const over = S.hoursFor(days, "Approved only", engine, rules, { approved: { OT: 99 } });
+  assert.equal(over.hours.overtime, 3.5, "never more than was worked");
+});
+
+test("rest day can be Saturday instead of Sunday", () => {
+  const days = [{ date: "2026-12-05", hours: 6 }, { date: "2026-12-06", hours: 6 }];   // Sat 5, Sun 6 Dec
+  const sun = S.hoursFor(days, "Approved only", engine, rules, { approved: { REST: 6, OT: 0 } });
+  assert.deepEqual([sun.hours.ordinary, sun.hours.sunday], [6, 6]);
+  const sat = S.hoursFor(days, "Approved only", engine, rules, { restDay: 6, approved: { REST: 6 } });
+  assert.deepEqual([sat.hours.ordinary, sat.hours.sunday], [6, 6]);
+  assert.equal(sat.rules.hours.sundayDays[0], 6);
+  assert.equal(rules.hours.sundayDays[0], 0, "the shared rules are not changed");
+});
+
+test("public holiday worked: OT100 when paid, or banked as TOIL with the usual day still paid", () => {
+  const pay = { fields: { HourlyRate: 10, Dependants: 0 } };
+  const days = [{ date: "2026-12-25", hours: 8 }];                                     // Christmas Day
+  const c = extra => ctx(Object.assign({ overtimePolicy: "Approved only", holidays: ["2026-12-25"], periodStart: "2026-12-14", periodEnd: "2026-12-27" }, extra));
+  const paid = S.calculate(EMP, pay, [], [], codes, days, c({ entries: [{ EntryType: "Overtime", Code: "PH", Hours: 8, Treatment: "Pay" }] }));
+  near(paid.result.gross, 160);                                                        // usual 8 h + 8 h worked
+  const toil = S.calculate(EMP, pay, [], [], codes, days, c({ entries: [{ EntryType: "Overtime", Code: "PH", Hours: 8, Treatment: "TOIL" }] }));
+  near(toil.result.gross, 80);                                                         // usual day only
+  assert.equal(toil.overtime.toilBanked, 8);
+  const none = S.calculate(EMP, pay, [], [], codes, days, c({}));
+  near(none.result.gross, 0);
+  assert.ok(none.notes.some(n => /not paid/.test(n)));
+});
+
+test("public holiday not worked on a work day: usual day's pay for permanent hourly staff", () => {
+  const pay = { fields: { HourlyRate: 10 } };
+  const days = [{ date: "2026-12-24", hours: 8 }];                                     // worked Thu, off Fri 25 (holiday)
+  const r = S.calculate(EMP, pay, [], [], codes, days, ctx({ holidays: ["2026-12-25"], periodStart: "2026-12-14", periodEnd: "2026-12-27" }));
+  near(r.result.gross, 160);
+});
+
+test("working days leave out weekends, non-work days and public holidays", () => {
+  assert.equal(S.workingDays("2026-12-21", "2026-12-27", [1, 2, 3, 4, 5], ["2026-12-25"]), 4);
+  assert.equal(S.workingDays("2026-12-21", "2026-12-27", [1, 2, 3, 4, 5, 6], []), 6);
+  assert.equal(S.workingDays("2026-12-21", "2026-12-20", null, []), 0);
+});
+
+test("leave taken: hourly paid per day at the usual hours; salaried keeps salary, LWOP takes days off", () => {
+  const hourly = S.calculate(EMP, { fields: { HourlyRate: 10 } }, [], [], codes, [], ctx({ hoursPerDay: 8,
+    entries: [{ EntryType: "Leave", Code: "REC", Days: 3 }, { EntryType: "Leave", Code: "LWOP", Days: 2 }] }));
+  near(hourly.result.gross, 240);
+  near(hourly.result.superEmployee, 14.4, 0.01);                                       // leave pay counts for super
+  const base = S.calculate(EMP, { fields: { AnnualSalary: 52000 } }, [], [], codes, [], ctx({ paidBy: "Salary" })).result.gross;
+  const rec = S.calculate(EMP, { fields: { AnnualSalary: 52000 } }, [], [], codes, [], ctx({ paidBy: "Salary", entries: [{ EntryType: "Leave", Code: "REC", Days: 5 }] }));
+  near(rec.result.gross, base);
+  const lwop = S.calculate(EMP, { fields: { AnnualSalary: 52000 } }, [], [], codes, [], ctx({ paidBy: "Salary", entries: [{ EntryType: "Leave", Code: "LWOP", Days: 1 }] }));
+  near(lwop.result.gross, base - base / 10);
+});
+
+test("one-off allowance and deduction on Entries", () => {
+  const r = S.calculate(EMP, { fields: { AnnualSalary: 52000 } }, [], [], codes, [], ctx({ paidBy: "Salary",
+    entries: [{ EntryType: "Allowance", Code: "EGP", Amount: 100 }, { EntryType: "Deduction", Code: "OTHER", Amount: 30 }] }));
+  const base = S.calculate(EMP, { fields: { AnnualSalary: 52000 } }, [], [], codes, [], ctx({ paidBy: "Salary" })).result;
+  near(r.result.gross, base.gross + 100);
+  near(r.result.otherDeductions, 30);
+});
+
+test("leave balances: REC 15, sick 9, LSL 9 working days a year, accrued daily; taken and TOIL counted", () => {
+  const pay = { StartDate: "2026-01-01" };
+  const yr = S.leaveBalance("REC", pay, null, [], "2027-01-01");
+  near(yr.balance, 15);
+  near(S.leaveBalance("SLFP", pay, null, [], "2027-01-01").balance, 9);
+  near(S.leaveBalance("LSL", pay, null, [], "2026-07-02").balance, 4.5, 0.02);
+  const opening = { Opening: 10, AsAt: "2026-12-01" };
+  const taken = [{ EntryType: "Leave", Code: "REC", FromDate: "2026-12-08", Days: 3 }, { EntryType: "Leave", Code: "REC", FromDate: "2026-11-20", Days: 9 }];
+  const b = S.leaveBalance("REC", pay, opening, taken, "2026-12-14");
+  near(b.balance, 10 + 15 * 13 / 365 - 3);                                             // leave before the opening date isn't counted again
+  assert.equal(S.leaveBalance("REC", { StartDate: "2026-01-01", EmploymentStatus: "Casual" }, null, [], "2027-01-01").balance, 0, "casuals don't accrue");
+  assert.equal(S.leaveBalance("REC", {}, null, [], "2027-01-01").known, false, "no start date or opening balance: unknown");
+  const toil = S.leaveBalance("TOIL", pay, null, [{ EntryType: "Overtime", Code: "PH", Hours: 8, Treatment: "TOIL", ToDate: "2026-12-27" },
+    { EntryType: "Leave", Code: "TOIL", FromDate: "2027-01-05", Days: 0.5 }], "2027-01-10", 8);
+  near(toil.balance, 4);
 });
 
 test("hourly fortnight: allowance, external deduction and loan go through to nett", () => {
