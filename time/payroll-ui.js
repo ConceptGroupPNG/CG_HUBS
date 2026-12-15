@@ -12,7 +12,7 @@ const PAY_ENGINE = window.PNGPayroll;
 // ---------- data -----------------------------------------------------
 let payCodesItems = null;        // CG_PayCodes items; null = not loaded
 let payCodesError = "";          // why they couldn't be loaded
-const payGroupPayData = {};      // PG -> { state: "ok"|"denied"|"missing"|"error", message, pay, items, loans }
+const payGroupPayData = {};      // PG -> { state: "ok"|"denied"|"missing"|"error", message, pay, items, loans, entries, leave, extrasMissing }
 
 function fmtK(n){
   const v = Number(n) || 0;
@@ -36,7 +36,12 @@ async function loadPayGroupPayData(pg, force){
   const L = PayrollSetup.listsFor(pg);
   try{
     const [pay, items, loans] = await Promise.all([fetchAllListItems(L.employees), fetchAllListItems(L.items), fetchAllListItems(L.loans)]);
-    payGroupPayData[pg] = { state: "ok", pay, items, loans };
+    // Entries and Leave came later (PR D): a Pay Group set up before then
+    // works without them until the set-up script is run again.
+    let extrasMissing = false;
+    const extra = name => fetchAllListItems(name).catch(err => { if(/error 404|itemNotFound/i.test(err.message || "")){ extrasMissing = true; return []; } throw err; });
+    const [entries, leave] = await Promise.all([extra(L.entries), extra(L.leave)]);
+    payGroupPayData[pg] = { state: "ok", pay, items, loans, entries, leave, extrasMissing };
   }catch(err){
     const m = err.message || String(err);
     payGroupPayData[pg] = /error 403|accessDenied/i.test(m) ? { state: "denied" }
@@ -51,6 +56,35 @@ function payGroupAccessHtml(pg, d){
   if(d.state === "missing") return `<div class="panel"><div class="pay-note warn">&#9888; <b>${esc(pg)}</b>'s pay lists haven't been created yet. Run <b>setup/Setup-Payroll.ps1</b> (it creates them and locks them to the Pay Master, approvers and payroll admins).</div></div>`;
   if(d.state === "error") return `<div class="panel"><div class="pay-note warn">&#9888; Couldn't load ${esc(pg)}'s pay: ${esc(d.message)}</div></div>`;
   return "";
+}
+function extrasMissingHtml(d){
+  return d && d.extrasMissing ? `<div class="pay-note warn" style="margin-bottom:12px;">&#9888; This Pay Group's Entries and Leave lists don't exist yet, so overtime approvals, one-offs and leave can't be saved. Run <b>setup/Setup-Payroll.ps1</b> again to add them.</div>` : "";
+}
+
+// ---------- per-Employee context for the calculation -----------------
+function payGroupHolidayDates(pg, from, to){
+  const code = payGroupCountry(pg);
+  return allPublicHolidays.filter(h => holidayMatchesCountry(h, code) && (!from || h.date >= from) && (!to || h.date <= to)).map(h => h.date);
+}
+function employeeWorkDays(emp){
+  const sh = emp.fields.DefaultShift ? findShiftByName(emp.fields.DefaultShift) : null;
+  return [...shiftWorkDaySet(sh)];
+}
+// Hours in an Employee's usual day (their Default Shift, after its
+// break), used to pay a day of leave to hourly staff. 8 if no Shift.
+function employeeHoursPerDay(emp){
+  const sh = emp.fields.DefaultShift ? findShiftByName(emp.fields.DefaultShift) : null;
+  if(!sh || !sh.fields.StartTime || !sh.fields.EndTime) return 8;
+  try{
+    const h = computeHoursForDay(emp, sh.fields.StartTime, sh.fields.EndTime, null, null, null, sh).hoursToPay;
+    return h > 0 ? Math.round(h * 100) / 100 : 8;
+  }catch(e){ return 8; }
+}
+function entriesFor(d, num, pKey){
+  return byEmpNo(d.entries, num).filter(en => !pKey || String(en.fields.PayPeriodKey) === String(pKey));
+}
+function periodIsClosed(period, pg){
+  try{ return payrollGroupState(period, pg).status === "Closed"; }catch(e){ return false; }
 }
 
 function activePayGroupCodes(){
@@ -280,6 +314,7 @@ function employeePayDetailHtml(pg, emp, d){
           ? epField("Annual salary (K)", epInput("epSalary", f.AnnualSalary, "number", 'step="0.01" min="0"'), "Fortnight = annual / 365 x 14")
           : epField("Hourly rate (K)", epInput("epRate", f.HourlyRate, "number", 'step="0.0001" min="0"'), `Minimum wage K${PAY_RULES.minimumWageHourly.toFixed(2)}`)}
         ${epField("Employment status", epSelect("epStatus", ["Permanent","Casual","Part-Time"], f.EmploymentStatus || "Permanent"))}
+        ${paidBy === "Salary" ? "" : epField("Rest day (double time)", epSelect("epRestDay", ["Sunday","Saturday"], f.RestDay || "Sunday"), "Saturday for anyone whose sabbath is Saturday")}
         ${epField("Start date", epInput("epStart", (f.StartDate||"").slice(0,10), "date"), "For long service leave")}
         ${epField("Date of birth", epInput("epDob", (f.DateOfBirth||"").slice(0,10), "date"))}
       </div>
@@ -337,6 +372,38 @@ function employeePayDetailHtml(pg, emp, d){
         <div><button class="admin-submit" id="epLoanAdd"${p ? "" : " disabled title='Save the pay details first'"}>+ Add loan</button></div>
       </div>
       <div id="epLoanMsg" style="font-size:11.5px;margin-top:8px;min-height:14px;"></div>
+    </div>
+    ${leaveSectionHtml(emp, p, d)}`;
+}
+
+// ---------- leave balances (Employee Pay) ------------------------------
+function leaveSectionHtml(emp, pay, d){
+  const num = emp.fields.EmployeeNumber;
+  const today = todayStr();
+  const hpd = employeeHoursPerDay(emp);
+  const entries = byEmpNo(d.entries, num);
+  const rows = Object.keys(PayrollSetup.LEAVE_TYPES).map(type => {
+    const t = PayrollSetup.LEAVE_TYPES[type];
+    const op = byEmpNo(d.leave, num).find(x => x.fields.LeaveType === type) || null;
+    const b = PayrollSetup.leaveBalance(type, pay, op, entries, today, hpd);
+    const unit = t.unit === "hours" ? "h" : "d";
+    return `<tr>
+      <td><b>${type}</b> ${esc(t.label)}${t.perYear ? ` <span style="color:var(--ink-muted);font-size:11px;">${t.perYear} days a year</span>` : ` <span style="color:var(--ink-muted);font-size:11px;">banked from public holidays worked</span>`}</td>
+      <td><input type="number" step="0.01" class="lv-open" data-type="${type}" value="${op ? esc(String(op.fields.Opening ?? "")) : ""}" style="width:80px;"></td>
+      <td><input type="date" class="lv-asat" data-type="${type}" value="${op ? esc((op.fields.AsAt||"").slice(0,10)) : ""}"></td>
+      <td class="hrs">${b.known ? b.accrued.toFixed(2) + " " + unit : "—"}</td>
+      <td class="hrs">${b.known ? b.taken.toFixed(2) + " " + unit : "—"}</td>
+      <td class="hrs"><b>${b.known ? b.balance.toFixed(2) + " " + unit : "—"}</b>${b.known && !op && t.perYear ? '<div style="font-size:10.5px;color:var(--status-warning);font-weight:400;">&#9888; counted from the start date with nothing taken &mdash; enter the aPay balance</div>' : ""}</td>
+      <td><button class="admin-toggle activate lv-save" data-type="${type}" data-id="${op ? esc(op.id) : ""}"${pay ? "" : " disabled"}>Save</button></td>
+    </tr>`;
+  }).join("");
+  return `
+    <div class="panel" style="margin-top:16px;">
+      <h3><span>&#127796;</span>Leave balances <span style="font-weight:400;color:var(--ink-muted);font-size:12px;">as at ${esc(fmtDateDMY(today))}</span></h3>
+      <div class="panel-sub">Working days. Leave builds up a little every day from the later of the start date and the opening balance's date, with no maximum. Enter each balance from aPay once, as at a date (e.g. the last closed pay), and CG Time carries on from there; without one it starts from the start date. Leave taken is entered on Entries. Casual staff don't build up leave.${d.extrasMissing ? " <b>Run setup/Setup-Payroll.ps1 again to be able to save these.</b>" : ""}</div>
+      <table style="margin-top:8px;"><thead><tr><th>Leave</th><th>Opening balance</th><th>As at</th><th>Built up since</th><th>Taken since</th><th>Balance now</th><th></th></tr></thead>
+        <tbody>${rows}</tbody></table>
+      <div id="epLeaveMsg" style="font-size:11.5px;margin-top:8px;min-height:14px;"></div>
     </div>`;
 }
 
@@ -353,6 +420,7 @@ function wireEmployeePayDetail(pg, emp, d){
     const paidBy = PayrollApproval.paidBy(emp.fields);
     const fields = {
       Title: num, EmploymentStatus: v("epStatus"), StartDate: v("epStart"), DateOfBirth: v("epDob"),
+      ...(document.getElementById("epRestDay") ? { RestDay: v("epRestDay") } : {}),
       Resident: c("epResident"), DeclarationLodged: c("epDecl"), Dependants: Number(v("epDeps")) || 0,
       SuperMember: c("epSuperMember"), SuperFund: v("epFund"), SuperMemberNo: v("epFundNo"),
       SuperExtraPct: n("epExtraPct") || 0, SuperExtraFixed: n("epExtraFixed") || 0,
@@ -368,7 +436,9 @@ function wireEmployeePayDetail(pg, emp, d){
       if(existing) await graphUpdateItem(L.employees, existing.id, fields); else await graphCreateItem(L.employees, fields);
       await reload();
       reportRowMsg(document.getElementById("epMsg"), "Saved.", false);
-    }catch(err){ reportRowMsg(msg, `Couldn't save — ${err.message}`, true); }
+    }catch(err){
+      reportRowMsg(msg, /Field 'RestDay' is not recognized/i.test(err.message || "") ? "Couldn't save — this Pay Group's lists need updating: run setup/Setup-Payroll.ps1 again (it adds the Rest day column)." : `Couldn't save — ${err.message}`, true);
+    }
   });
 
   document.getElementById("epItemAdd").addEventListener("click", async () => {
@@ -399,6 +469,18 @@ function wireEmployeePayDetail(pg, emp, d){
   document.querySelectorAll("[data-loan-status]").forEach(s => s.addEventListener("change", async () => {
     try{ await graphUpdateItem(L.loans, s.getAttribute("data-loan-status"), { Status: s.value }); await reload(); }
     catch(err){ reportRowMsg(document.getElementById("epLoanMsg"), `Couldn't change the status — ${err.message}`, true); }
+  }));
+  document.querySelectorAll(".lv-save[data-type]").forEach(b => b.addEventListener("click", async () => {
+    const type = b.getAttribute("data-type"), id = b.getAttribute("data-id");
+    const open = document.querySelector(`.lv-open[data-type="${type}"]`).value.trim();
+    const asAt = document.querySelector(`.lv-asat[data-type="${type}"]`).value.trim();
+    const msg = document.getElementById("epLeaveMsg");
+    if(open === "" || !asAt){ reportRowMsg(msg, "Enter both the opening balance and the date it was correct on.", true); return; }
+    try{
+      const fields = { Title: num, LeaveType: type, Opening: Number(open), AsAt: asAt };
+      if(id) await graphUpdateItem(L.leave, id, fields); else await graphCreateItem(L.leave, fields);
+      await reload();
+    }catch(err){ reportRowMsg(msg, `Couldn't save — ${err.message}`, true); }
   }));
 }
 
@@ -439,18 +521,21 @@ function payrollResultsFor(period, pg){
   summary.rows.concat(summary.salaried).forEach(r => { daysByEmp[String(r.employee.fields.EmployeeNumber).toUpperCase()] = { days: r.days, hours: r.hours }; });
   const ctxBase = { periodStart: (period.fields.PPEStart||"").slice(0,10), periodEnd: (period.fields.PPEEnd||"").slice(0,10),
     overtimePolicy: payGroupOvertime(pg), engine: PAY_ENGINE, rules: PAY_RULES };
+  ctxBase.holidays = payGroupHolidayDates(pg, ctxBase.periodStart, ctxBase.periodEnd);
   const codes = payCodesByCode();
   const rows = employeesInPayGroup(pg).map(emp => {
     const num = emp.fields.EmployeeNumber;
     const t = daysByEmp[String(num).toUpperCase()] || { days: [], hours: 0 };
     const paidBy = PayrollApproval.paidBy(emp.fields);
     const pay = byEmpNo(d.pay, num)[0] || null;
-    const r = PayrollSetup.calculate(emp, pay, byEmpNo(d.items, num), byEmpNo(d.loans, num), codes, t.days, Object.assign({ paidBy }, ctxBase));
+    const r = PayrollSetup.calculate(emp, pay, byEmpNo(d.items, num), byEmpNo(d.loans, num), codes, t.days, Object.assign({ paidBy,
+      entries: entriesFor(d, num, periodKey(period)), workDays: employeeWorkDays(emp), hoursPerDay: employeeHoursPerDay(emp) }, ctxBase));
     const flags = [];
     if(r.result){
       if(pay && pay.fields.PayMethod !== "Cash" && !pay.fields.Account1) flags.push("No bank account");
       if(pay && pay.fields.SuperMember !== false && !pay.fields.SuperFund) flags.push("No super fund");
-      if(paidBy === "Hours" && !(t.hours > 0)) flags.push("No hours this period");
+      if(paidBy === "Hours" && !(t.hours > 0) && !(r.leave || []).length) flags.push("No hours this period");
+      if(r.overtime && r.overtime.unpaid > 0) flags.push(`${r.overtime.unpaid.toFixed(2)} h overtime not approved (not paid)`);
     }
     return Object.assign(r, { emp, pay, paidBy, hours: t.hours, flags });
   });
@@ -487,7 +572,8 @@ function renderPayrollResultsBody(){
   body.innerHTML = `
     <div class="panel" style="margin-bottom:16px;">
       <h3><span>&#128202;</span>${esc(pg)} &middot; ${esc(periodLabel(period))} <span class="badge" style="margin-left:8px;">Preview</span></h3>
-      <div class="panel-sub">Worked out now from the Hours tab and each Employee's pay details. Nothing is saved yet and nobody is paid from this screen: during the parallel run, compare these figures with aPay. Overtime for ${esc(pg)}: <b>${esc(payGroupOvertime(pg))}</b> (Settings &rarr; Pay Groups). Click a row for the full breakdown.</div>
+      <div class="panel-sub">Worked out now from the Hours tab, Entries and each Employee's pay details. Nothing is saved yet and nobody is paid from this screen: during the parallel run, compare these figures with aPay. Overtime for ${esc(pg)}: <b>${esc(payGroupOvertime(pg))}</b>${payGroupOvertime(pg) === "Approved only" ? " &mdash; overtime, rest-day and public-holiday hours are only paid once approved on Entries" : " &mdash; every hour at the ordinary rate"}. Click a row for the full breakdown.</div>
+      ${extrasMissingHtml(d)}
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-top:12px;">
         ${tile("Employees", t.employees, t.problems ? `<span style="color:var(--status-warning);">${t.problems} not calculated</span>` : "")}
         ${tile("Gross", "K" + fmtK(t.gross))}
@@ -558,4 +644,222 @@ function downloadResultsCsv(){
   a.href = URL.createObjectURL(blob);
   a.download = `CG_Time_Pay_Results_${pg}_Pay${period.fields.PayNumber}-${CG.payPeriod.year(period)}_${todayStr()}.csv`;
   document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(a.href);
+}
+
+/* =====================================================================
+   PAYROLL -> ENTRIES (this pay's overtime approvals, one-offs, leave)
+   ===================================================================== */
+let entFilters = { periodKey: "", payGroup: "" };
+
+async function renderPayrollEntriesTab(){
+  const container = document.getElementById("empTabContent");
+  const periods = periodsNewestFirst();
+  if((!entFilters.periodKey || !findPeriodByKey(entFilters.periodKey)) && periods.length) entFilters.periodKey = defaultPeriodKey(periods);
+  const pgs = activePayGroupCodes();
+  if(!entFilters.payGroup || !pgs.includes(entFilters.payGroup)) entFilters.payGroup = pgs[0] || "";
+  container.innerHTML = `
+    <div class="filter-bar">
+      <div class="filter-field"><label>Pay Period</label><select id="entPeriod">${periodOptionsHtml(periods)}</select></div>
+      <div class="filter-field"><label>Pay Group</label><select id="entPg">${pgs.map(c => `<option ${c===entFilters.payGroup?"selected":""}>${esc(c)}</option>`).join("")}</select></div>
+      <button class="print-btn" id="entReload">Reload</button>
+    </div>
+    <div id="entBody"><div class="panel"><div class="pay-note">Loading&hellip;</div></div></div>`;
+  document.getElementById("entPeriod").value = entFilters.periodKey;
+  document.getElementById("entPeriod").addEventListener("change", e => { entFilters.periodKey = e.target.value; renderPayrollEntriesBody(); });
+  document.getElementById("entPg").addEventListener("change", async e => { entFilters.payGroup = e.target.value; await loadPayGroupPayData(entFilters.payGroup); renderPayrollEntriesBody(); });
+  document.getElementById("entReload").addEventListener("click", async () => { await loadPayCodes(true); await loadPayGroupPayData(entFilters.payGroup, true); renderPayrollEntriesBody(); });
+  await Promise.all([loadPayCodes(), loadPayGroupPayData(entFilters.payGroup)]);
+  renderPayrollEntriesBody();
+}
+
+function renderPayrollEntriesBody(){
+  const body = document.getElementById("entBody");
+  if(!body) return;
+  const period = findPeriodByKey(entFilters.periodKey);
+  const pg = entFilters.payGroup;
+  if(!period || !pg){ body.innerHTML = `<div class="panel"><div class="pay-note">Choose a Pay Period and Pay Group.</div></div>`; return; }
+  const d = payGroupPayData[pg];
+  if(!d || d.state !== "ok"){ body.innerHTML = payGroupAccessHtml(pg, d); return; }
+  const pKey = periodKey(period);
+  const start = (period.fields.PPEStart||"").slice(0,10), end = (period.fields.PPEEnd||"").slice(0,10);
+  const closed = periodIsClosed(period, pg);
+  const canEdit = !closed && !d.extrasMissing;
+  const emps = employeesInPayGroup(pg);
+  const empName = num => { const e = emps.find(x => x.fields.EmployeeNumber === num); return e ? e.fields.Title : num; };
+  const policy = payGroupOvertime(pg);
+  const holidays = payGroupHolidayDates(pg, start, end);
+  const summary = payrollSummaryForPeriod(pKey, pg);
+  const dis = canEdit ? "" : " disabled";
+
+  // A. Overtime to approve
+  let otHtml;
+  if(policy === "Not paid"){
+    otHtml = `<div class="pay-note">Overtime for ${esc(pg)} is <b>Not paid</b>: every hour is paid at the ordinary rate, so there is nothing to approve (Settings &rarr; Pay Groups).</div>`;
+  } else {
+    const rows = summary.rows.map(r => {
+      const emp = r.employee, num = emp.fields.EmployeeNumber;
+      const pay = byEmpNo(d.pay, num)[0];
+      const restDay = pay && pay.fields.RestDay === "Saturday" ? 6 : 0;
+      const h = PayrollSetup.hoursFor(r.days, policy, PAY_ENGINE, PAY_RULES, { restDay, holidays });
+      if(!(h.pending.OT + h.pending.REST + h.pending.PH > 0)) return "";
+      const ent = entriesFor(d, num, pKey).filter(x => x.fields.EntryType === "Overtime");
+      const got = code => { const x = ent.find(y => String(y.fields.Code).toUpperCase() === code); return x ? Number(x.fields.Hours) || 0 : 0; };
+      const phEnt = ent.find(y => String(y.fields.Code).toUpperCase() === "PH");
+      const cell = (code, pend) => pend > 0
+        ? `<td class="hrs">${pend.toFixed(2)}</td><td><input type="number" step="0.25" min="0" max="${pend}" class="ot-in" data-code="${code}" value="${got(code) || ""}" placeholder="0" style="width:70px;"${dis}></td>`
+        : `<td class="hrs" style="color:var(--ink-muted);">—</td><td></td>`;
+      return `<tr data-emp="${esc(num)}">
+        <td>${esc(num)}</td><td>${esc(emp.fields.Title||"")}${restDay === 6 ? ' <span style="font-size:11px;color:var(--ink-muted);">(rest day Sat)</span>' : ""}</td>
+        ${cell("OT", h.pending.OT)}${cell("REST", h.pending.REST)}${cell("PH", h.pending.PH)}
+        <td>${h.pending.PH > 0 ? `<select class="ot-treat"${dis}><option ${!phEnt || phEnt.fields.Treatment !== "TOIL" ? "selected" : ""}>Pay</option><option ${phEnt && phEnt.fields.Treatment === "TOIL" ? "selected" : ""}>TOIL</option></select>` : ""}</td>
+        <td><button class="admin-toggle activate ot-all"${dis} title="Fill in every pending hour">All</button> <button class="admin-submit ot-save" style="padding:5px 10px;font-size:11px;"${dis}>Save</button></td>
+      </tr>`;
+    }).join("");
+    otHtml = rows ? `
+      <table><thead><tr><th>Employee #</th><th>Name</th><th>Over 8 h</th><th>Approve h</th><th>Rest day</th><th>Approve h</th><th>Public holiday</th><th>Approve h</th><th>PH as</th><th></th></tr></thead><tbody>${rows}</tbody></table>
+      <div class="pay-note" style="margin-top:6px;">Over 8 h: paid x1.5. Rest day: x2. Public holiday: <b>Pay</b> = OT100 (usual day plus the hours worked) or <b>TOIL</b> = the hours banked as time off in lieu (usual day still paid). Hours not approved are not paid.</div>`
+      : `<div class="pay-note">No overtime, rest-day or public-holiday hours in ${esc(pg)} this period.</div>`;
+  }
+
+  // B. One-off allowances and deductions
+  const codes = payCodeObjects().filter(c => c.active && (c.type === "Allowance" || c.type === "Deduction"));
+  const oneOffs = (d.entries || []).filter(x => String(x.fields.PayPeriodKey) === String(pKey) && (x.fields.EntryType === "Allowance" || x.fields.EntryType === "Deduction"));
+  const byCode = payCodesByCode();
+  const oneOffRows = oneOffs.map(x => `<tr><td>${esc(x.fields.Title)}</td><td>${esc(empName(x.fields.Title))}</td><td><b>${esc(x.fields.Code)}</b> ${esc((byCode[String(x.fields.Code).toUpperCase()]||{}).description || "")}</td><td>${esc(x.fields.EntryType)}</td><td class="hrs">${fmtK(x.fields.Amount)}</td><td>${esc(x.fields.Note||"")}</td><td><button class="admin-toggle deactivate ent-del" data-id="${esc(x.id)}"${dis}>Remove</button></td></tr>`).join("");
+  const empOptions = emps.map(e => `<option value="${esc(e.fields.EmployeeNumber)}">${esc(e.fields.EmployeeNumber)} — ${esc(e.fields.Title||"")}</option>`).join("");
+
+  // C. Leave taken
+  const leaveEnt = (d.entries || []).filter(x => String(x.fields.PayPeriodKey) === String(pKey) && x.fields.EntryType === "Leave");
+  const leaveLabel = { REC: "Recreation leave", SLFP: "Sick leave", LSL: "Long service leave", TOIL: "Time off in lieu", LWOP: "Leave without pay" };
+  const leaveRows = leaveEnt.map(x => `<tr><td>${esc(x.fields.Title)}</td><td>${esc(empName(x.fields.Title))}</td><td><b>${esc(x.fields.Code)}</b> ${esc(leaveLabel[x.fields.Code]||"")}</td><td>${esc(fmtDateDMY(x.fields.FromDate))}</td><td>${esc(fmtDateDMY(x.fields.ToDate))}</td><td class="hrs">${Number(x.fields.Days||0).toFixed(2)}</td><td>${esc(x.fields.Note||"")}</td><td><button class="admin-toggle deactivate ent-del" data-id="${esc(x.id)}"${dis}>Remove</button></td></tr>`).join("");
+
+  body.innerHTML = `
+    ${extrasMissingHtml(d)}
+    ${closed ? `<div class="pay-note" style="margin-bottom:12px;">&#128274; ${esc(pg)}'s ${esc(periodLabel(period))} is closed, so its entries can't be changed. Corrections go in the next pay.</div>` : ""}
+    <div class="panel" style="margin-bottom:16px;">
+      <h3><span>&#9200;</span>Overtime to approve &middot; ${esc(pg)} &middot; ${esc(periodLabel(period))}</h3>
+      <div class="panel-sub">From the Hours tab. Only approved hours are paid as overtime.</div>
+      <div style="margin-top:8px;">${otHtml}</div>
+      <div id="entOtMsg" style="font-size:11.5px;margin-top:8px;min-height:14px;"></div>
+    </div>
+    <div class="panel" style="margin-bottom:16px;">
+      <h3><span>&#10133;</span>One-off allowances and deductions</h3>
+      <div class="panel-sub">For this pay only. Regular amounts go on Employee Pay instead.</div>
+      <table style="margin-top:8px;"><thead><tr><th>Employee #</th><th>Name</th><th>Code</th><th>Type</th><th>K</th><th>Note</th><th></th></tr></thead><tbody>${oneOffRows || '<tr><td colspan="7">None.</td></tr>'}</tbody></table>
+      <div class="admin-form" style="margin-top:10px;">
+        ${epField("Employee", `<select id="entOneEmp">${empOptions}</select>`)}
+        ${epField("Code", `<select id="entOneCode">${codes.map(c => `<option value="${esc(c.code)}">${esc(c.code)} — ${esc(c.description)}</option>`).join("")}</select>`)}
+        ${epField("K", epInput("entOneAmt", "", "number", 'step="0.01" min="0"'))}
+        ${epField("Note", epInput("entOneNote", ""))}
+        <div><button class="admin-submit" id="entOneAdd"${dis}>+ Add</button></div>
+      </div>
+      <div id="entOneMsg" style="font-size:11.5px;margin-top:8px;min-height:14px;"></div>
+    </div>
+    <div class="panel">
+      <h3><span>&#127796;</span>Leave taken</h3>
+      <div class="panel-sub">Paid in this pay. Days are working days (the Employee's Shift work days, leaving out public holidays) and are worked out from the dates; change them for a half day. Leave can run past the end of the period, e.g. leave paid in advance.</div>
+      <table style="margin-top:8px;"><thead><tr><th>Employee #</th><th>Name</th><th>Leave</th><th>From</th><th>To</th><th>Days</th><th>Note</th><th></th></tr></thead><tbody>${leaveRows || '<tr><td colspan="8">None.</td></tr>'}</tbody></table>
+      <div class="admin-form" style="margin-top:10px;">
+        ${epField("Employee", `<select id="entLvEmp">${empOptions}</select>`)}
+        ${epField("Leave", `<select id="entLvCode">${PayrollSetup.LEAVE_TAKEN_CODES.map(c => `<option value="${c}">${c} — ${esc(leaveLabel[c])}</option>`).join("")}</select>`)}
+        ${epField("From", epInput("entLvFrom", "", "date"))}
+        ${epField("To", epInput("entLvTo", "", "date"))}
+        ${epField("Days", epInput("entLvDays", "", "number", 'step="0.5" min="0"'))}
+        ${epField("Note", epInput("entLvNote", ""))}
+        <div><button class="admin-submit" id="entLvAdd"${dis}>+ Add leave</button></div>
+      </div>
+      <div id="entLvBal" class="pay-note" style="margin-top:6px;"></div>
+      <div id="entLvMsg" style="font-size:11.5px;margin-top:8px;min-height:14px;"></div>
+    </div>`;
+  wirePayrollEntries(pg, period, d, holidays);
+}
+
+function wirePayrollEntries(pg, period, d, holidays){
+  const L = PayrollSetup.listsFor(pg);
+  const pKey = periodKey(period);
+  const start = (period.fields.PPEStart||"").slice(0,10), end = (period.fields.PPEEnd||"").slice(0,10);
+  const reload = async () => { await loadPayGroupPayData(pg, true); renderPayrollEntriesBody(); };
+  const base = num => ({ Title: num, PayPeriodKey: String(pKey), EnteredBy: currentUserLabel() });
+
+  document.querySelectorAll("#entBody tr[data-emp] .ot-all").forEach(btn => btn.addEventListener("click", () => {
+    btn.closest("tr").querySelectorAll(".ot-in").forEach(inp => { inp.value = inp.getAttribute("max"); });
+  }));
+  document.querySelectorAll("#entBody tr[data-emp] .ot-save").forEach(btn => btn.addEventListener("click", async () => {
+    const tr = btn.closest("tr"), num = tr.getAttribute("data-emp");
+    const msg = document.getElementById("entOtMsg");
+    const existing = entriesFor(d, num, pKey).filter(x => x.fields.EntryType === "Overtime");
+    const treat = tr.querySelector(".ot-treat");
+    try{
+      for(const inp of tr.querySelectorAll(".ot-in")){
+        const code = inp.getAttribute("data-code");
+        const hrs = Math.min(Number(inp.value) || 0, Number(inp.getAttribute("max")) || 0);
+        const ex = existing.find(x => String(x.fields.Code).toUpperCase() === code);
+        const fields = Object.assign(base(num), { EntryType: "Overtime", Code: code, Hours: hrs, FromDate: start, ToDate: end,
+          Treatment: code === "PH" && treat ? treat.value : "Pay" });
+        if(ex && hrs > 0) await graphUpdateItem(L.entries, ex.id, fields);
+        else if(ex) await graphDeleteItem(L.entries, ex.id);
+        else if(hrs > 0) await graphCreateItem(L.entries, fields);
+      }
+      await reload();
+      reportRowMsg(document.getElementById("entOtMsg"), `Overtime for ${num} saved.`, false);
+    }catch(err){ reportRowMsg(msg, `Couldn't save — ${err.message}`, true); }
+  }));
+
+  const oneAdd = document.getElementById("entOneAdd");
+  if(oneAdd) oneAdd.addEventListener("click", async () => {
+    const msg = document.getElementById("entOneMsg");
+    const num = document.getElementById("entOneEmp").value, code = document.getElementById("entOneCode").value;
+    const amt = Number(document.getElementById("entOneAmt").value);
+    const c = payCodesByCode()[code];
+    if(!num || !c){ reportRowMsg(msg, "Choose an Employee and a pay code.", true); return; }
+    if(!(amt > 0)){ reportRowMsg(msg, "Enter the amount.", true); return; }
+    try{
+      await graphCreateItem(L.entries, Object.assign(base(num), { EntryType: c.type === "Allowance" ? "Allowance" : "Deduction", Code: code, Amount: amt,
+        FromDate: start, ToDate: end, Note: document.getElementById("entOneNote").value.trim() }));
+      await reload();
+    }catch(err){ reportRowMsg(msg, `Couldn't add — ${err.message}`, true); }
+  });
+
+  // Leave: work out working days from the dates; show the balance.
+  const lvEmp = document.getElementById("entLvEmp"), lvCode = document.getElementById("entLvCode");
+  const lvFrom = document.getElementById("entLvFrom"), lvTo = document.getElementById("entLvTo"), lvDays = document.getElementById("entLvDays");
+  const empOf = num => allEmployees.find(e => e.fields.EmployeeNumber === num);
+  const recalc = () => {
+    const emp = empOf(lvEmp.value);
+    if(emp && lvFrom.value && lvTo.value){
+      const hol = payGroupHolidayDates(pg, lvFrom.value, lvTo.value);
+      lvDays.value = PayrollSetup.workingDays(lvFrom.value, lvTo.value, employeeWorkDays(emp), hol);
+    }
+    const code = lvCode.value, bal = document.getElementById("entLvBal");
+    if(!emp || code === "LWOP"){ bal.textContent = ""; return; }
+    const pay = byEmpNo(d.pay, emp.fields.EmployeeNumber)[0];
+    const op = byEmpNo(d.leave, emp.fields.EmployeeNumber).find(x => x.fields.LeaveType === code) || null;
+    const b = PayrollSetup.leaveBalance(code, pay, op, byEmpNo(d.entries, emp.fields.EmployeeNumber), end, employeeHoursPerDay(emp));
+    if(!b || !b.known){ bal.textContent = `${code} balance unknown: set a start date or opening balance on Employee Pay.`; return; }
+    const unit = code === "TOIL" ? "h" : "days";
+    const want = Number(lvDays.value) || 0;
+    const wantIn = code === "TOIL" ? want * employeeHoursPerDay(emp) : want;
+    bal.innerHTML = `${esc(code)} balance at ${esc(fmtDateDMY(end))}: <b>${b.balance.toFixed(2)} ${unit}</b>${wantIn > b.balance + 0.001 ? ' <span style="color:var(--status-warning);">&#9888; more than the balance</span>' : ""}`;
+  };
+  [lvEmp, lvCode, lvFrom, lvTo, lvDays].forEach(el => el && el.addEventListener("change", recalc));
+  recalc();
+  const lvAdd = document.getElementById("entLvAdd");
+  if(lvAdd) lvAdd.addEventListener("click", async () => {
+    const msg = document.getElementById("entLvMsg");
+    const days = Number(lvDays.value);
+    if(!lvEmp.value || !lvFrom.value || !lvTo.value){ reportRowMsg(msg, "Choose the Employee and the dates.", true); return; }
+    if(lvTo.value < lvFrom.value){ reportRowMsg(msg, "The To date is before the From date.", true); return; }
+    if(!(days > 0)){ reportRowMsg(msg, "There are no working days in those dates — check the dates or enter the days.", true); return; }
+    try{
+      await graphCreateItem(L.entries, Object.assign(base(lvEmp.value), { EntryType: "Leave", Code: lvCode.value, Days: days,
+        FromDate: lvFrom.value, ToDate: lvTo.value, Note: document.getElementById("entLvNote").value.trim() }));
+      await reload();
+    }catch(err){ reportRowMsg(msg, `Couldn't add — ${err.message}`, true); }
+  });
+
+  document.querySelectorAll("#entBody .ent-del[data-id]").forEach(btn => btn.addEventListener("click", async () => {
+    if(!(await cgConfirm("Remove this entry from the pay?"))) return;
+    try{ await graphDeleteItem(L.entries, btn.getAttribute("data-id")); await reload(); }
+    catch(err){ cgAlert(`Couldn't remove it — ${err.message}`); }
+  }));
 }

@@ -7,8 +7,9 @@
 #    2. adds an Overtime column to CG_PayGroups (Not paid / Approved only),
 #    3. creates the SharePoint group "CG Time Payroll Admins" and adds the
 #       people you name (they can see and change every Pay Group's pay),
-#    4. for EVERY active Pay Group in CG_PayGroups, creates its three pay
-#       lists - CG_Pay_<code>_Employees, _Items and _Loans - and LOCKS them
+#    4. for EVERY active Pay Group in CG_PayGroups, creates its pay lists -
+#       CG_Pay_<code>_Employees, _Items, _Loans, _Entries and _Leave -
+#       and LOCKS them
 #       so that only these can open them:
 #         - the CG Time Payroll Admins group (Full Control)
 #         - the Pay Group's Pay Master and Approvers (Contribute),
@@ -130,6 +131,7 @@ $empFields = [ordered]@{
     SuperMember = YesNo "SuperMember" 1; SuperFund = Txt "SuperFund"; SuperMemberNo = Txt "SuperMemberNo"
     SuperExtraPct = Num "SuperExtraPct"; SuperExtraFixed = Num "SuperExtraFixed"
     PayMethod = Pick "PayMethod" @("Bank","Cash") "Bank"
+    RestDay = Pick "RestDay" @("Sunday","Saturday") "Sunday"
     Bank1 = Txt "Bank1"; Account1 = Txt "Account1"; AccountName1 = Txt "AccountName1"
     Bank2 = Txt "Bank2"; Account2 = Txt "Account2"; AccountName2 = Txt "AccountName2"; Amount2 = Num "Amount2"
     Bank3 = Txt "Bank3"; Account3 = Txt "Account3"; AccountName3 = Txt "AccountName3"; Amount3 = Num "Amount3"
@@ -143,6 +145,19 @@ $loanFields = [ordered]@{
     Code = Txt "Code"; Principal = Num "Principal"; Repayment = Num "Repayment"
     DateTaken = Txt "DateTaken"; FirstDeductionDate = Txt "FirstDeductionDate"
     Status = Pick "Status" @("Active","Paid off","Written off","Recovered") "Active"; Note = Note2 "Note"
+}
+
+$entryFields = [ordered]@{
+    PayPeriodKey = Txt "PayPeriodKey"
+    EntryType = Pick "EntryType" @("Overtime","Allowance","Deduction","Leave") "Allowance"
+    Code = Txt "Code"; Hours = Num "Hours"; Amount = Num "Amount"
+    FromDate = Txt "FromDate"; ToDate = Txt "ToDate"; Days = Num "Days"
+    Treatment = Pick "Treatment" @("Pay","TOIL") "Pay"
+    Note = Txt "Note"; EnteredBy = Txt "EnteredBy"
+}
+$leaveFields = [ordered]@{
+    LeaveType = Pick "LeaveType" @("REC","SLFP","LSL","TOIL") "REC"
+    Opening = Num "Opening"; AsAt = Txt "AsAt"; Note = Txt "Note"
 }
 
 function Lock-List($listName, $people) {
@@ -174,7 +189,9 @@ foreach ($pg in $groups) {
     if (-not $people.Count) { Note "  No Pay Master or approvers set for $code yet - only $AdminGroup will have access." }
     foreach ($part in @(@("Employees", $empFields, "pay details: rate, tax, super, payment"),
                         @("Items", $itemFields, "recurring allowances and deductions"),
-                        @("Loans", $loanFields, "staff loans being repaid"))) {
+                        @("Loans", $loanFields, "staff loans being repaid"),
+                        @("Entries", $entryFields, "one-off pay entries: overtime approved, one-off allowances and deductions, leave taken"),
+                        @("Leave", $leaveFields, "opening leave balances"))) {
         $name = "CG_Pay_${code}_$($part[0])"
         Ensure-List $name "CG Time payroll - $code $($part[2]) (Title = Employee number). Locked to the Pay Group's Pay Master, approvers and $AdminGroup."
         Ensure-Fields $name $part[1]
