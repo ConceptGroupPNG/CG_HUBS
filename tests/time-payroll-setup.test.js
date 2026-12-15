@@ -193,4 +193,5 @@ test("nett split: fixed amounts to the 2nd/3rd accounts, the rest to the 1st; ca
   assert.deepEqual(d.map(x => [x.account, x.amount]), [["111", 250], ["222", 50], ["333", 100]]);
   assert.deepEqual(S.disbursements(pay, 120).map(x => x.amount), [0, 50, 70], "never pays out more than the nett");
   assert.deepEqual(S.disbursements({ PayMethod: "Cash" }, 355.4), [{ method: "Cash", amount: 355.4 }]);
+  assert.equal(S.disbursements({ Branch1: "088-317", Account1: "1" }, 10)[0].branch, "088-317");
 });

@@ -4,7 +4,8 @@
 #  On the CG_Time site this:
 #    1. creates CG_PayCodes (the pay codes: SAL, HSE, SLOAN, TAX, ...) and
 #       fills it with the aPay / Alesco codes, if it is empty,
-#    2. adds an Overtime column to CG_PayGroups (Not paid / Approved only),
+#    2. adds an Overtime column and the Westpac bank-file details to
+#       CG_PayGroups,
 #    3. creates the SharePoint group "CG Time Payroll Admins" and adds the
 #       people you name (they can see and change every Pay Group's pay),
 #    4. for EVERY active Pay Group in CG_PayGroups, creates its pay lists -
@@ -76,6 +77,8 @@ Ensure-Fields "CG_PayCodes" ([ordered]@{
     PayeeName     = Txt "PayeeName"
     PayeeBank     = Txt "PayeeBank"
     PayeeAccount  = Txt "PayeeAccount"
+    PayeeBranch   = Txt "PayeeBranch"
+    PayeeReference = Txt "PayeeReference"
     IsActive      = YesNo "IsActive" 1
 })
 $existing = @(Get-PnPListItem -List "CG_PayCodes" -PageSize 500)
@@ -105,6 +108,11 @@ else {
 # ---- 2. Overtime column on CG_PayGroups -------------------------------
 Write-Host ""; Write-Host "2. Overtime setting on Pay Groups" -ForegroundColor Cyan
 Ensure-Fields "CG_PayGroups" ([ordered]@{ Overtime = Pick "Overtime" @("Approved only","Not paid") "Approved only" })
+# Westpac QuickPay details for the bank file (Payroll -> Bank File)
+Ensure-Fields "CG_PayGroups" ([ordered]@{
+    BankUserName = Txt "BankUserName"; BankUserId = Txt "BankUserId"; BankDescription = Txt "BankDescription"
+    DebitBranch = Txt "DebitBranch"; DebitAccount = Txt "DebitAccount"; DebitAccountName = Txt "DebitAccountName"; RemitterName = Txt "RemitterName"
+})
 
 # ---- 3. Payroll admins group ------------------------------------------
 Write-Host ""; Write-Host "3. $AdminGroup" -ForegroundColor Cyan
@@ -132,9 +140,9 @@ $empFields = [ordered]@{
     SuperExtraPct = Num "SuperExtraPct"; SuperExtraFixed = Num "SuperExtraFixed"
     PayMethod = Pick "PayMethod" @("Bank","Cash") "Bank"
     RestDay = Pick "RestDay" @("Sunday","Saturday") "Sunday"
-    Bank1 = Txt "Bank1"; Account1 = Txt "Account1"; AccountName1 = Txt "AccountName1"
-    Bank2 = Txt "Bank2"; Account2 = Txt "Account2"; AccountName2 = Txt "AccountName2"; Amount2 = Num "Amount2"
-    Bank3 = Txt "Bank3"; Account3 = Txt "Account3"; AccountName3 = Txt "AccountName3"; Amount3 = Num "Amount3"
+    Bank1 = Txt "Bank1"; Branch1 = Txt "Branch1"; Account1 = Txt "Account1"; AccountName1 = Txt "AccountName1"
+    Bank2 = Txt "Bank2"; Branch2 = Txt "Branch2"; Account2 = Txt "Account2"; AccountName2 = Txt "AccountName2"; Amount2 = Num "Amount2"
+    Bank3 = Txt "Bank3"; Branch3 = Txt "Branch3"; Account3 = Txt "Account3"; AccountName3 = Txt "AccountName3"; Amount3 = Num "Amount3"
     Notes = Note2 "Notes"
 }
 $itemFields = [ordered]@{
