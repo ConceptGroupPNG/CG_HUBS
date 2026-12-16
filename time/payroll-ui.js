@@ -604,7 +604,7 @@ async function runPayImport(){
     `Import into ${pg} from ${payImport.fileName}:\n\n` +
     (p.employees.length ? `• add ${p.employees.length} Employee${p.employees.length === 1 ? "" : "s"} to CG Time\n` : "") +
     `• pay details: ${c.pay.create} new, ${c.pay.update} changed\n• recurring deductions / allowances: ${c.items.create} new, ${c.items.update} changed\n` +
-    `• loans: ${c.loans.create} new\n• leave balances: ${c.leave.create} new, ${c.leave.update} changed\n• entries: ${c.entries.create} new\n\n` +
+    `• loans: ${c.loans.create} new, ${c.loans.update} balance${c.loans.update === 1 ? "" : "s"} corrected\n• leave balances: ${c.leave.create} new, ${c.leave.update} changed\n• entries: ${c.entries.create} new\n\n` +
     (p.problems.length ? `${p.problems.length} row${p.problems.length === 1 ? "" : "s"} with a problem will be left out.\n\n` : "") + `Go ahead?`,
     { title: "Import pay set-up", okLabel: "Import" });
   if(!ok) return;

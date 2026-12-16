@@ -292,7 +292,17 @@
       const note = [refNote, r.Note, balanceKnown ? "" : "BALANCE NOT KNOWN at import - set to one repayment; correct it before the next pay"].filter(Boolean).join(" · ");
       const fields = { Title: r.employeeNumber, Code: c.code, Principal: r2(balanceKnown ? r.Principal : r.Repayment), Repayment: r2(r.Repayment),
         DateTaken: r.DateTaken || "", FirstDeductionDate: r.FirstDeductionDate || "", Status: "Active", Note: note };
-      if (ex) { out.loans.push({ action: "same", fields, id: ex.id }); continue; }
+      if (ex) {
+        // Already imported. If the file now has the balance owing and the loan went in
+        // without one (or with a different one), correct it; nothing else is touched.
+        const unknownBefore = /BALANCE NOT KNOWN/.test(String(ex.fields.Note || ""));
+        if (balanceKnown && (unknownBefore || !same(ex.fields.Principal, fields.Principal))) {
+          const upd = { Principal: fields.Principal };
+          if (unknownBefore) upd.Note = String(ex.fields.Note || "").split(" · ").filter(x => !/BALANCE NOT KNOWN/.test(x)).join(" · ");
+          out.loans.push({ action: "update", fields: upd, id: ex.id, employeeNumber: r.employeeNumber, code: c.code, was: ex.fields.Principal });
+        } else out.loans.push({ action: "same", fields, id: ex.id });
+        continue;
+      }
       out.loans.push({ action: "create", fields, employeeNumber: r.employeeNumber, code: c.code, balanceKnown });
       if (!balanceKnown) out.warnings.push(`${r.employeeNumber} ${c.code} loan: no balance owing in the file - it goes in as one repayment (K${fields.Repayment}) so this pay is right; put in the real balance on Employee Pay before the next pay.`);
       if (c.kind !== "Loan") out.warnings.push(`${r.employeeNumber} ${c.code}: ${c.code} isn't a Loan code on Settings -> Pay Codes, but it goes on Loans because it has a balance.`);
