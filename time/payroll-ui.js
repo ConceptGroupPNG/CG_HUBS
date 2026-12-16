@@ -133,7 +133,7 @@ async function renderPayCodesTab(){
         <div><input type="checkbox" class="pc-super" ${c.superable?"checked":""}></div>
         <div><input type="checkbox" class="pc-leave" ${c.inLeavePay?"checked":""}></div>
         <div><select class="pc-kind"><option value="">—</option>${PayrollSetup.DEDUCTION_KINDS.map(k => `<option ${k===c.kind?"selected":""}>${k}</option>`).join("")}</select></div>
-        <div style="display:flex;flex-direction:column;gap:3px;"><input type="text" class="pc-payee" value="${esc(c.payeeName)}" placeholder="Payee"><input type="text" class="pc-pbank" value="${esc(c.payeeBank)}" placeholder="Bank"><input type="text" class="pc-pacct" value="${esc(c.payeeAccount)}" placeholder="Account"></div>
+        <div style="display:flex;flex-direction:column;gap:3px;"><input type="text" class="pc-payee" value="${esc(c.payeeName)}" placeholder="Payee"><input type="text" class="pc-pbank" value="${esc(c.payeeBank)}" placeholder="Bank"><input type="text" class="pc-pbr" value="${esc(c.payeeBranch)}" placeholder="Branch code 088-950"><input type="text" class="pc-pacct" value="${esc(c.payeeAccount)}" placeholder="Account"><input type="text" class="pc-pref" value="${esc(c.payeeReference)}" placeholder="Reference, e.g. S1-DRWSTAFF"></div>
         <div><input type="checkbox" class="pc-active" ${c.active?"checked":""}> <span style="font-size:11px;">Active</span></div>
         <div style="display:flex;gap:6px;"><button class="admin-submit pc-save" style="padding:5px 10px;font-size:11px;">Save</button><button class="admin-toggle activate pc-cancel" style="padding:5px 10px;">Cancel</button></div>
       </div>`;
@@ -142,7 +142,7 @@ async function renderPayCodesTab(){
         <div class="admin-key">${esc(c.code)}</div><div>${esc(c.description)}</div><div>${esc(c.type)}</div>
         <div>${yes(c.taxable)}</div><div>${yes(c.cash)}</div><div>${yes(c.superable)}</div><div>${yes(c.inLeavePay)}</div>
         <div>${esc(c.kind || "—")}</div>
-        <div style="font-size:11.5px;">${c.kind === "External" ? (c.payeeAccount ? `${esc(c.payeeName)} &middot; ${esc(c.payeeBank)} ${esc(c.payeeAccount)}` : '<span style="color:var(--status-warning);">&#9888; payee account needed</span>') : "—"}</div>
+        <div style="font-size:11.5px;">${c.kind === "External" ? (c.payeeAccount && c.payeeBranch ? `${esc(c.payeeName)} &middot; ${esc(c.payeeBranch)} ${esc(c.payeeAccount)}${c.payeeReference ? ` &middot; ${esc(c.payeeReference)}` : ""}` : '<span style="color:var(--status-warning);">&#9888; payee branch and account needed</span>') : "—"}</div>
         <div class="res-active ${c.active?"yes":"no"}">${c.active?"Active":"Inactive"}</div><div></div>
       </div>`;
   }).join("");
@@ -185,6 +185,7 @@ async function savePayCode(id, row){
     Taxable: q(".pc-taxable").checked, Cash: q(".pc-cash").checked, Superable: q(".pc-super").checked,
     InLeavePay: q(".pc-leave").checked, IsActive: q(".pc-active").checked,
     PayeeName: q(".pc-payee").value.trim(), PayeeBank: q(".pc-pbank").value.trim(), PayeeAccount: q(".pc-pacct").value.trim(),
+    PayeeBranch: BankFile.branch(q(".pc-pbr").value), PayeeReference: q(".pc-pref").value.trim().toUpperCase(),
   };
   if(type === "Deduction") fields.DeductionKind = q(".pc-kind").value || "Internal";
   try{
@@ -192,7 +193,7 @@ async function savePayCode(id, row){
     await loadPayCodes(true);
     editingPayCodeId = null;
     renderPayCodesTab();
-  }catch(err){ reportRowMsg(document.getElementById("pcMsg"), `Couldn't save — ${err.message}`, true); }
+  }catch(err){ reportRowMsg(document.getElementById("pcMsg"), /Field 'Payee(Branch|Reference)' is not recognized/i.test(err.message || "") ? "Couldn't save — run setup/Setup-Payroll.ps1 again (it adds the payee branch and reference columns)." : `Couldn't save — ${err.message}`, true); }
 }
 
 async function addPayCode(){
@@ -330,12 +331,15 @@ function employeePayDetailHtml(pg, emp, d){
       <div class="admin-form" style="margin-top:12px;">
         ${epField("Paid by", epSelect("epMethod", ["Bank","Cash"], f.PayMethod || "Bank"))}
         ${epField("Main account: bank", epInput("epBank1", f.Bank1, "text", 'placeholder="BSP, WBC, KINA, ANZ"'))}
+        ${epField("Branch code", epInput("epBr1", f.Branch1, "text", 'placeholder="088-317"'), "For the bank file")}
         ${epField("Account number", epInput("epAcct1", f.Account1))}
         ${epField("Account name", epInput("epName1", f.AccountName1))}
       </div>
       <div class="admin-form" style="margin-top:8px;">
-        ${epField("2nd account: bank", epInput("epBank2", f.Bank2))}${epField("Account number", epInput("epAcct2", f.Account2))}${epField("Fixed amount K", epInput("epAmt2", f.Amount2, "number", 'step="0.01" min="0"'))}
-        ${epField("3rd account: bank", epInput("epBank3", f.Bank3))}${epField("Account number", epInput("epAcct3", f.Account3))}${epField("Fixed amount K", epInput("epAmt3", f.Amount3, "number", 'step="0.01" min="0"'))}
+        ${epField("2nd account: bank", epInput("epBank2", f.Bank2))}${epField("Branch code", epInput("epBr2", f.Branch2, "text", 'placeholder="088-317"'))}${epField("Account number", epInput("epAcct2", f.Account2))}${epField("Fixed amount K", epInput("epAmt2", f.Amount2, "number", 'step="0.01" min="0"'))}
+      </div>
+      <div class="admin-form" style="margin-top:8px;">
+        ${epField("3rd account: bank", epInput("epBank3", f.Bank3))}${epField("Branch code", epInput("epBr3", f.Branch3, "text", 'placeholder="088-317"'))}${epField("Account number", epInput("epAcct3", f.Account3))}${epField("Fixed amount K", epInput("epAmt3", f.Amount3, "number", 'step="0.01" min="0"'))}
       </div>
       <div class="pay-note" style="margin-top:6px;">The 2nd and 3rd accounts get their fixed amounts each pay; whatever is left of the nett goes to the main account.</div>
       <div class="pay-actions"><button class="admin-submit" id="epSave">Save pay details</button></div>
@@ -427,17 +431,21 @@ function wireEmployeePayDetail(pg, emp, d){
       PayMethod: v("epMethod"), Bank1: v("epBank1"), Account1: v("epAcct1"), AccountName1: v("epName1"),
       Bank2: v("epBank2"), Account2: v("epAcct2"), Amount2: n("epAmt2") || 0,
       Bank3: v("epBank3"), Account3: v("epAcct3"), Amount3: n("epAmt3") || 0,
+      Branch1: BankFile.branch(v("epBr1")), Branch2: BankFile.branch(v("epBr2")), Branch3: BankFile.branch(v("epBr3")),
     };
     if(paidBy === "Salary"){ fields.AnnualSalary = n("epSalary"); if(!(fields.AnnualSalary > 0)){ reportRowMsg(msg, "Enter the annual salary.", true); return; } }
     else { fields.HourlyRate = n("epRate"); if(!(fields.HourlyRate > 0)){ reportRowMsg(msg, "Enter the hourly rate.", true); return; } }
     if(fields.PayMethod === "Bank" && !fields.Account1){ reportRowMsg(msg, "Enter the main bank account, or choose Cash.", true); return; }
+    for(const k of [1, 2, 3]){
+      if((fields[`Account${k}`] || "") && !BankFile.BRANCH_RE.test(fields[`Branch${k}`])){ reportRowMsg(msg, `Enter the branch code for account ${k} as six digits, e.g. 088-317 (the bank file needs it).`, true); return; }
+    }
     try{
       const existing = byEmpNo(d.pay, num)[0];
       if(existing) await graphUpdateItem(L.employees, existing.id, fields); else await graphCreateItem(L.employees, fields);
       await reload();
       reportRowMsg(document.getElementById("epMsg"), "Saved.", false);
     }catch(err){
-      reportRowMsg(msg, /Field 'RestDay' is not recognized/i.test(err.message || "") ? "Couldn't save — this Pay Group's lists need updating: run setup/Setup-Payroll.ps1 again (it adds the Rest day column)." : `Couldn't save — ${err.message}`, true);
+      reportRowMsg(msg, /Field '(RestDay|Branch\d)' is not recognized/i.test(err.message || "") ? "Couldn't save — this Pay Group's lists need updating: run setup/Setup-Payroll.ps1 again (it adds the new columns)." : `Couldn't save — ${err.message}`, true);
     }
   });
 
@@ -862,4 +870,193 @@ function wirePayrollEntries(pg, period, d, holidays){
     try{ await graphDeleteItem(L.entries, btn.getAttribute("data-id")); await reload(); }
     catch(err){ cgAlert(`Couldn't remove it — ${err.message}`); }
   }));
+}
+
+/* =====================================================================
+   PAYROLL -> BANK FILE (Westpac QuickPay .txt, lodgement form, cash list)
+   ===================================================================== */
+let bfFilters = { periodKey: "", payGroup: "" };
+const BF_SETTINGS = [
+  { key: "BankUserName", label: "Westpac user name", hint: "e.g. Driftwood EFPAY" },
+  { key: "BankUserId", label: "Westpac user ID", hint: "e.g. 000500" },
+  { key: "BankDescription", label: "File description", hint: "up to 12 letters, e.g. DRIFTWOOD" },
+  { key: "DebitBranch", label: "Pay from: branch code", hint: "e.g. 038-008" },
+  { key: "DebitAccount", label: "Pay from: account number", hint: "" },
+  { key: "DebitAccountName", label: "Pay from: account name", hint: "e.g. Driftwood Ltd" },
+  { key: "RemitterName", label: "Remitter (shown to staff)", hint: "e.g. DRIFTWOOD LTD" },
+];
+
+async function renderPayrollBankFileTab(){
+  const container = document.getElementById("empTabContent");
+  const periods = periodsNewestFirst();
+  if((!bfFilters.periodKey || !findPeriodByKey(bfFilters.periodKey)) && periods.length) bfFilters.periodKey = defaultPeriodKey(periods);
+  const pgs = activePayGroupCodes();
+  if(!bfFilters.payGroup || !pgs.includes(bfFilters.payGroup)) bfFilters.payGroup = pgs[0] || "";
+  container.innerHTML = `
+    <div class="filter-bar">
+      <div class="filter-field"><label>Pay Period</label><select id="bfPeriod">${periodOptionsHtml(periods)}</select></div>
+      <div class="filter-field"><label>Pay Group</label><select id="bfPg">${pgs.map(c => `<option ${c===bfFilters.payGroup?"selected":""}>${esc(c)}</option>`).join("")}</select></div>
+      <button class="print-btn" id="bfReload">Recalculate</button>
+    </div>
+    <div id="bfBody"><div class="panel"><div class="pay-note">Calculating&hellip;</div></div></div>`;
+  document.getElementById("bfPeriod").value = bfFilters.periodKey;
+  document.getElementById("bfPeriod").addEventListener("change", e => { bfFilters.periodKey = e.target.value; renderPayrollBankFileBody(); });
+  document.getElementById("bfPg").addEventListener("change", async e => { bfFilters.payGroup = e.target.value; await loadPayGroupPayData(bfFilters.payGroup); renderPayrollBankFileBody(); });
+  document.getElementById("bfReload").addEventListener("click", async () => { await loadPayCodes(true); await loadPayGroupPayData(bfFilters.payGroup, true); renderPayrollBankFileBody(); });
+  await Promise.all([loadPayCodes(), loadPayGroupPayData(bfFilters.payGroup)]);
+  renderPayrollBankFileBody();
+}
+
+// Everything that goes to the bank (and the cash list) for a Pay Group.
+function bankFileFor(period, pg){
+  const res = payrollResultsFor(period, pg);
+  if(!res) return null;
+  const g = payGroupItem(pg), gf = (g && g.fields) || {};
+  const ppeEnd = (period.fields.PPEEnd||"").slice(0,10);
+  const settings = { userName: gf.BankUserName, userId: gf.BankUserId, description: gf.BankDescription || pg,
+    debitBranch: gf.DebitBranch, debitAccount: gf.DebitAccount, debitName: gf.DebitAccountName || gf.Label || pg,
+    remitter: gf.RemitterName || gf.DebitAccountName || gf.Label || pg, processDate: (period.fields.PayDate||"").slice(0,10), ppeEnd };
+  const credits = [], cash = [], left = [];
+  const payees = {};
+  const codes = payCodesByCode();
+  res.rows.forEach(r => {
+    const num = r.emp.fields.EmployeeNumber, name = r.emp.fields.Title || num;
+    if(!r.result){ left.push({ num, name, why: r.problems.join(" ") }); return; }
+    if(r.result.net < 0){ left.push({ num, name, why: "Nett pay is below zero." }); return; }
+    PayrollSetup.disbursements(r.pay, r.result.net).forEach(dd => {
+      if(dd.method === "Cash"){ if(dd.amount > 0) cash.push({ num, name, amount: dd.amount }); return; }
+      if(dd.amount > 0) credits.push({ branch: dd.branch, account: dd.account, name: dd.name || name, amount: dd.amount,
+        reference: BankFile.employeeReference(num, ppeEnd), num });
+    });
+    (r.result.deductions || []).filter(x => x.kind === "external").forEach(x => { payees[x.code] = (payees[x.code] || 0) + x.amount; });
+  });
+  Object.keys(payees).sort().forEach(code => {
+    const c = codes[code] || {};
+    credits.push({ branch: c.payeeBranch, account: c.payeeAccount, name: c.payeeName || c.description || code,
+      amount: Math.round(payees[code] * 100) / 100, reference: c.payeeReference || `${code}-${pg}STAFF`, payee: true, code });
+  });
+  const out = BankFile.build(settings, credits);
+  const cashTotal = Math.round(cash.reduce((t, x) => t + x.amount, 0) * 100) / 100;
+  return { res, settings, credits, cash, cashTotal, left, out, ppeEnd };
+}
+
+function renderPayrollBankFileBody(){
+  const body = document.getElementById("bfBody");
+  if(!body) return;
+  const period = findPeriodByKey(bfFilters.periodKey);
+  const pg = bfFilters.payGroup;
+  if(!period || !pg){ body.innerHTML = `<div class="panel"><div class="pay-note">Choose a Pay Period and Pay Group.</div></div>`; return; }
+  const d = payGroupPayData[pg];
+  if(!d || d.state !== "ok"){ body.innerHTML = payGroupAccessHtml(pg, d); return; }
+  if(!payCodesItems){ body.innerHTML = `<div class="panel"><div class="pay-note warn">&#9888; Pay codes couldn't be loaded. Run setup/Setup-Payroll.ps1 first.</div></div>`; return; }
+  const bf = bankFileFor(period, pg);
+  const g = payGroupItem(pg), gf = (g && g.fields) || {};
+  let status = "";
+  try{ status = payrollGroupState(period, pg).status; }catch(e){}
+  const approved = status === "Approved" || status === "Closed";
+  const problems = bf.out.problems.concat(bf.left.map(x => `${x.num} ${x.name} is not in the file: ${x.why}`));
+  const fileRows = bf.out.lines.filter(l => l[0] === "1").map(l => `<tr${l.slice(24,26) === "13" ? ' style="font-weight:700;"' : ""}>
+      <td>${esc(l.slice(1,8))}</td><td>${esc(l.slice(8,23).replace(/^0+/, ""))}</td><td>${esc(l.slice(36,68).trim())}</td><td>${esc(l.slice(68,86).trim())}</td>
+      <td>${l.slice(24,26) === "13" ? "Debit (total)" : "Credit"}</td><td class="hrs">${fmtK(Number(l.slice(26,36)) / 100)}</td></tr>`).join("");
+  const empBank = bf.credits.filter(c => !c.payee).reduce((t, c) => t + c.amount, 0);
+  const payeeBank = bf.credits.filter(c => c.payee).reduce((t, c) => t + c.amount, 0);
+  const settingsHtml = BF_SETTINGS.map(s => epField(s.label, `<input type="text" class="bf-set" data-key="${s.key}" value="${esc(gf[s.key] || "")}" placeholder="${esc(s.hint)}">`)).join("");
+  body.innerHTML = `
+    ${extrasMissingHtml(d)}
+    <div class="panel" style="margin-bottom:16px;">
+      <h3><span>&#127974;</span>${esc(pg)} &middot; ${esc(periodLabel(period))} &middot; Westpac QuickPay ${approved ? '<span class="badge pay-approved" style="margin-left:8px;">Hours approved</span>' : '<span class="badge pay-pending" style="margin-left:8px;">Draft</span>'}</h3>
+      <div class="panel-sub">The bank file for everyone paid by bank, plus the payees of External deductions (TISA, Nambawan S&amp;L and so on), and one line taking the total out of ${esc(pg)}'s account. It is the same layout aPay makes. Download the .txt, then encrypt it with the Westpac PGP software and send it as now. ${approved ? "" : "Until the Pay Group's hours are approved the file is named DRAFT_&hellip; &mdash; don't send a draft."}</div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:12px;">
+        <div class="ts-stat"><div class="pay-note">To staff accounts</div><div style="font-size:19px;font-weight:700;">K${fmtK(empBank)}</div></div>
+        <div class="ts-stat"><div class="pay-note">To payees</div><div style="font-size:19px;font-weight:700;">K${fmtK(payeeBank)}</div></div>
+        <div class="ts-stat"><div class="pay-note">Bank file total (${bf.out.count - 1} payments)</div><div style="font-size:19px;font-weight:700;">K${fmtK(bf.out.totalCredits)}</div></div>
+        <div class="ts-stat"><div class="pay-note">Cash (${bf.cash.length})</div><div style="font-size:19px;font-weight:700;">K${fmtK(bf.cashTotal)}</div></div>
+      </div>
+      ${problems.length ? `<div class="pay-note warn" style="margin-top:12px;">&#9888; Fix these before downloading:<br>${problems.map(esc).join("<br>")}</div>` : ""}
+      <div class="pay-actions" style="margin-top:12px;">
+        <button class="admin-submit" id="bfDownload"${problems.length ? " disabled" : ""}>Download ${esc(BankFile.fileName(pg, bf.ppeEnd, !approved))}</button>
+        <button class="print-btn" id="bfLodge"${problems.length ? " disabled" : ""}>Print lodgement form</button>
+        <button class="print-btn" id="bfCash"${bf.cash.length ? "" : " disabled"}>Print cash list</button>
+      </div>
+    </div>
+    <div class="panel" style="margin-bottom:16px;">
+      <h3><span>&#128203;</span>What's in the file</h3>
+      <table style="margin-top:8px;"><thead><tr><th>Branch</th><th>Account</th><th>Name</th><th>Reference</th><th></th><th>K</th></tr></thead><tbody>${fileRows || '<tr><td colspan="6">Nothing to pay by bank.</td></tr>'}</tbody></table>
+    </div>
+    <div class="panel">
+      <h3><span>&#9881;</span>${esc(pg)}'s Westpac details</h3>
+      <div class="panel-sub">From Westpac (the same as on aPay's file). Saved on the Pay Group; changes save when you click Save.</div>
+      <div class="admin-form" style="margin-top:10px;">${settingsHtml}</div>
+      <div class="pay-actions"><button class="admin-submit" id="bfSaveSettings">Save</button></div>
+      <div id="bfMsg" style="font-size:11.5px;margin-top:8px;min-height:14px;"></div>
+    </div>`;
+
+  document.getElementById("bfSaveSettings").addEventListener("click", async () => {
+    const fields = {};
+    document.querySelectorAll(".bf-set[data-key]").forEach(i => { fields[i.getAttribute("data-key")] = i.value.trim(); });
+    fields.DebitBranch = BankFile.branch(fields.DebitBranch);
+    try{
+      await graphUpdateItem("CG_PayGroups", g.id, fields);
+      allPayGroups = await fetchAllListItems("CG_PayGroups");
+      renderPayrollBankFileBody();
+      reportRowMsg(document.getElementById("bfMsg"), "Saved.", false);
+    }catch(err){
+      reportRowMsg(document.getElementById("bfMsg"), /is not recognized/i.test(err.message || "") ? "Couldn't save — run setup/Setup-Payroll.ps1 again (it adds the Westpac columns to CG_PayGroups)." : `Couldn't save — ${err.message}`, true);
+    }
+  });
+  const dl = document.getElementById("bfDownload");
+  if(dl) dl.addEventListener("click", () => {
+    // Latin-1 bytes exactly as built (CRLF lines), no BOM.
+    const bytes = Uint8Array.from(bf.out.text, ch => ch.charCodeAt(0) & 0xff);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([bytes], { type: "text/plain" }));
+    a.download = BankFile.fileName(pg, bf.ppeEnd, !approved);
+    document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(a.href);
+  });
+  const lodge = document.getElementById("bfLodge");
+  if(lodge) lodge.addEventListener("click", () => openDocInNewTab(lodgementFormHtml(pg, period, bf, approved)));
+  const cashBtn = document.getElementById("bfCash");
+  if(cashBtn) cashBtn.addEventListener("click", () => openDocInNewTab(cashListHtml(pg, period, bf)));
+}
+
+const PRINT_CSS = `body{font-family:Segoe UI,Arial,sans-serif;color:#222;margin:28px;font-size:13px}h1{font-size:20px;margin:0 0 4px}
+  .sub{color:#666;margin-bottom:18px}table{border-collapse:collapse;width:100%;margin-top:10px}td,th{border:1px solid #bbb;padding:6px 8px;text-align:left}
+  th{background:#f2f2f2}.r{text-align:right}.sig{display:flex;gap:40px;margin-top:48px}.sig div{flex:1;border-top:1px solid #333;padding-top:6px}
+  .draft{color:#b00;font-weight:700}@media print{button{display:none}}`;
+
+function lodgementFormHtml(pg, period, bf, approved){
+  const s = bf.settings;
+  const row = (a, b) => `<tr><th style="width:40%">${a}</th><td>${b}</td></tr>`;
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>QuickPay lodgement ${esc(pg)}</title><style>${PRINT_CSS}</style></head><body>
+    <h1>Westpac QuickPay &mdash; Payroll lodgement</h1>
+    <div class="sub">${esc(pg)} &middot; ${esc(periodLabel(period))}${approved ? "" : ' &middot; <span class="draft">DRAFT &mdash; hours not approved</span>'}</div>
+    <table>
+      ${row("Customer", esc(s.userName || ""))}
+      ${row("User ID", esc(s.userId || ""))}
+      ${row("Debit account", `${esc(BankFile.branch(s.debitBranch))} ${esc(s.debitAccount || "")} &middot; ${esc(s.debitName || "")}`)}
+      ${row("File", esc(BankFile.fileName(pg, bf.ppeEnd, !approved)) + " (encrypted with Westpac PGP before sending)")}
+      ${row("Processing date", esc(fmtDateDMY(s.processDate)))}
+      ${row("Number of payments", String(bf.out.count - 1))}
+      ${row("Total value", "K" + fmtK(bf.out.totalCredits))}
+      ${row("Prepared by", esc(currentUserLabel()) + " on " + esc(fmtDateDMY(todayStr())))}
+    </table>
+    <div class="sig"><div>Authorised signatory</div><div>Authorised signatory</div></div>
+    <p><button onclick="window.print()">Print</button></p></body></html>`;
+}
+
+function cashListHtml(pg, period, bf){
+  const denoms = BankFile.DENOMINATIONS.filter(x => x.label !== "K100");
+  const totals = {};
+  const rows = bf.cash.map(c => {
+    const b = BankFile.cashBreakdown(c.amount);
+    denoms.forEach(dn => { totals[dn.label] = (totals[dn.label] || 0) + (b[dn.label] || 0); });
+    return `<tr><td>${esc(c.num)}</td><td>${esc(c.name)}</td><td class="r">${fmtK(c.amount)}</td>${denoms.map(dn => `<td class="r">${b[dn.label] || ""}</td>`).join("")}<td style="width:90px"></td></tr>`;
+  }).join("");
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Cash pay ${esc(pg)}</title><style>${PRINT_CSS}</style></head><body>
+    <h1>Cash pay &mdash; ${esc(pg)}</h1>
+    <div class="sub">${esc(periodLabel(period))} &middot; ${bf.cash.length} employee${bf.cash.length === 1 ? "" : "s"} &middot; K${fmtK(bf.cashTotal)}</div>
+    <table><thead><tr><th>Employee #</th><th>Name</th><th class="r">K</th>${denoms.map(dn => `<th class="r">${dn.label}</th>`).join("")}<th>Signature</th></tr></thead>
+      <tbody>${rows}</tbody>
+      <tfoot><tr><th colspan="2">Total</th><th class="r">${fmtK(bf.cashTotal)}</th>${denoms.map(dn => `<th class="r">${totals[dn.label] || ""}</th>`).join("")}<th></th></tr></tfoot></table>
+    <p><button onclick="window.print()">Print</button></p></body></html>`;
 }

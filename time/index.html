@@ -15,6 +15,7 @@
 <script src="../shared/png-payroll-rules.js"></script>
 <script src="../shared/png-payroll.js"></script>
 <script src="payroll-setup.js"></script>
+<script src="bank-file.js"></script>
 <script>
   // Phone view (Nov 2026): on a phone CG Time shows just the two Dashboard
   // tabs, in a one-column layout. Set here, before the page is drawn.
@@ -3962,6 +3963,7 @@ const EMPLOYEES_TAB_FILTER_RESETS = {
   "employee-pay": () => { epFilters = { payGroup: "", employeeNumber: "" }; },
   "results": () => { resFilters = { periodKey: "", payGroup: "", open: "" }; },
   "entries": () => { entFilters = { periodKey: "", payGroup: "" }; },
+  "bank-file": () => { bfFilters = { periodKey: "", payGroup: "" }; },
   "pay-codes": () => { editingPayCodeId = null; },
   "locations": () => { locFilters = { employeeSearch: "" }; editingLocationId = null; confirmDeleteLocationId = null; },
 };
@@ -3989,7 +3991,7 @@ const PAYROLL_TABS = [
   { key: "entries", label: "Entries", render: () => renderPayrollEntriesTab() },
   { key: "hours", label: "Hours", render: () => renderEmployeePayrollTab() },
   { key: "results", label: "Results", render: () => renderPayrollResultsTab() },
-  { key: "bank-file", label: "Bank File", render: () => renderPayrollComingSoonTab("bank-file") },
+  { key: "bank-file", label: "Bank File", render: () => renderPayrollBankFileTab() },
   { key: "payslips", label: "Payslips", render: () => renderPayrollComingSoonTab("payslips") },
 ];
 let payrollActiveTab = "hours";
@@ -4071,7 +4073,6 @@ function renderPayrollHub(){
 
 // What each Payroll Tab still being built will do.
 const PAYROLL_COMING_SOON = {
-  "bank-file": { icon: "&#127974;", title: "Bank File", text: "The Westpac QuickPay file for the Pay Group, ready to send, with the pre-filled lodgement form, and a cash list with the note-and-coin breakdown for anyone paid in cash." },
   "payslips": { icon: "&#9993;", title: "Payslips", text: "Each Employee's payslip as a password-protected PDF, emailed from the payslips mailbox once the pay is approved. The Pay Period is closed after they've gone out." },
 };
 function renderPayrollComingSoonTab(key){

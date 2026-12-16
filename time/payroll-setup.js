@@ -92,6 +92,7 @@
       inLeavePay: f.InLeavePay === true,
       kind: type === "Deduction" ? (DEDUCTION_KINDS.includes(f.DeductionKind) ? f.DeductionKind : "Internal") : "",
       payeeName: f.PayeeName || "", payeeBank: f.PayeeBank || "", payeeAccount: f.PayeeAccount || "",
+      payeeBranch: f.PayeeBranch || "", payeeReference: f.PayeeReference || "",
       active: f.IsActive !== false,
     };
   }
@@ -351,11 +352,11 @@
       const amt = r2(num(f[`Amount${n}`]));
       if (f[`Account${n}`] && amt > 0) {
         const take = r2(Math.min(amt, Math.max(0, left)));
-        out.push({ method: "Bank", bank: f[`Bank${n}`] || "", account: f[`Account${n}`], name: f[`AccountName${n}`] || "", amount: take });
+        out.push({ method: "Bank", bank: f[`Bank${n}`] || "", branch: f[`Branch${n}`] || "", account: f[`Account${n}`], name: f[`AccountName${n}`] || "", amount: take });
         left = r2(left - take);
       }
     }
-    out.unshift({ method: "Bank", bank: f.Bank1 || "", account: f.Account1 || "", name: f.AccountName1 || "", amount: left });
+    out.unshift({ method: "Bank", bank: f.Bank1 || "", branch: f.Branch1 || "", account: f.Account1 || "", name: f.AccountName1 || "", amount: left });
     return out;
   }
 
