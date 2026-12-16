@@ -5346,7 +5346,7 @@ function renderTimesheetUploadBody(){
   body.innerHTML = `
     <div class="panel" style="margin-bottom:16px;">
       <h3><span>&#128196;</span>${esc(fileName)}</h3>
-      <div class="panel-sub" style="margin-bottom:8px;">Sheet "${esc(tsUpload.sheetName)}" &middot; ${parsed.rows.length} row${parsed.rows.length===1?"":"s"} &middot; ${empCount} Employee${empCount===1?"":"s"} &middot; ${esc(range)}${parsed.problems.length ? ` &middot; <span style="color:var(--status-warning);">${parsed.problems.map(esc).join(" ")}</span>` : ""}</div>
+      <div class="panel-sub" style="margin-bottom:8px;">Sheet "${esc(tsUpload.sheetName)}"${parsed.layout === "aPay hours" ? " (aPay timesheet import file: hours only, so each day is entered as a 07:00 start with no break, paying exactly those hours)" : ""} &middot; ${parsed.rows.length} row${parsed.rows.length===1?"":"s"} &middot; ${empCount} Employee${empCount===1?"":"s"} &middot; ${esc(range)}${parsed.problems.length ? ` &middot; <span style="color:var(--status-warning);">${parsed.problems.map(esc).join(" ")}</span>` : ""}</div>
       <div style="font-size:12px;margin-bottom:10px;">${summaryBits}</div>
       <div class="te-save-bar" style="flex-wrap:wrap;gap:12px;">
         <button class="admin-submit" id="tsuImportBtn" ${(toWrite || toAdd) && !tsUpload.busy ? "" : "disabled"}>Import ${toWrite} day${toWrite===1?"":"s"}${toAdd ? ` + add ${toAdd} Employee${toAdd===1?"":"s"}` : ""}</button>

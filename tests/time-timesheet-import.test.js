@@ -145,3 +145,25 @@ test("plan: days in a closed Pay Period are refused", () => {
   assert.match(p.rows[0].errors[0], /closed/);
   assert.equal(p.rows[1].action, "create");
 });
+
+test("aPay timesheet import file (no header, hours only) becomes days with 07:00 starts", () => {
+  const T = require("../time/timesheet-import.js");
+  const aoa = [
+    ["Pay 25", "XX001", "01", "23-Nov-2026", "", "SAL", 8.0, "", "", "", "", "", "", "", "", "XXRH", ""],
+    ["Pay 25", "XX001", "01", "24-Nov-2026", "", "SAL", 13.1167, "", "", "", "", "", "", "", "", "XXRH", ""],
+    ["Pay 25", "XX002", "02", "24-Nov-2026", "", "SAL", 18.5, "", "", "", "", "", "", "", "", "XXRH", ""],
+    ["Pay 25", "XX002", "02", "25-Nov-2026", "", "OT", 2, "", "", "", "", "", "", "", "", "XXRH", ""],
+  ];
+  const p = T.parseSheet(aoa);
+  assert.equal(p.layout, "aPay hours");
+  assert.equal(p.rows.length, 3);
+  const r = p.rows.find(x => x.employeeNumber === "XX001" && x.date === "2026-11-24");
+  assert.equal(r.timeIn, "07:00");
+  assert.equal(r.timeOut, "20:07", "13.1167 h = 787 minutes");
+  assert.equal(T.breakOverrideMinutes(r), "0");
+  const late = p.rows.find(x => x.employeeNumber === "XX002");
+  assert.equal(late.timeIn, "00:00", "a day too long to start at 07:00 starts at midnight");
+  assert.equal(late.timeOut, "18:30");
+  assert.ok(p.problems.some(m => /OT/.test(m)));
+  assert.equal(T.fromApayHours([["Employee#", "Date"], ["XX001", "2026-11-23"]]), null, "an ordinary timesheet isn't mistaken for one");
+});
