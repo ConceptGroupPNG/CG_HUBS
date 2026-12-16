@@ -284,7 +284,16 @@
     const leave = [];
     for (const en of ctx.entries || []) {
       const f = en.fields || en;
-      if (f.EntryType === "Allowance" || f.EntryType === "Deduction") addByCode(f.Code, r2(num(f.Amount)), true);
+      const ec = byCode[up(f.Code)];
+      if (f.EntryType === "Allowance" && ec && ec.type === "Salary" && ec.active) {
+        // Hours worked in an earlier pay, paid now (aPay's "retrospective
+        // adjustment"): Hours x this pay's rate, or the Amount if one is given.
+        const amount = num(f.Amount) ? r2(num(f.Amount)) : r2(num(f.Hours) * e.hourlyRate);
+        const when = f.FromDate ? ` (${day(f.FromDate)}${f.ToDate && day(f.ToDate) !== day(f.FromDate) ? " to " + day(f.ToDate) : ""})` : "";
+        if (amount) e.allowances.push({ code: ec.code, label: `${ec.description}: ${num(f.Hours) ? num(f.Hours) + " h " : ""}from an earlier pay${when}`,
+          amount, taxable: true, cash: true, superable: true });
+      }
+      else if (f.EntryType === "Allowance" || f.EntryType === "Deduction") addByCode(f.Code, r2(num(f.Amount)), true);
       else if (f.EntryType === "Overtime" && OT_CODES[up(f.Code)]) {
         approved[up(f.Code)] += num(f.Hours);
         if (up(f.Code) === "PH" && f.Treatment === "TOIL") approved.phTreatment = "TOIL";

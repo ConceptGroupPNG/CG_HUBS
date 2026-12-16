@@ -140,7 +140,51 @@
   //                breakStart, breakEnd, breakHours, sheetTotalHours,
   //                sheetHoursToPay, hasTimes, warnings[], errors[] }]
   //   problems: sheet-level messages (no header row, etc.)
+  /* ---------------- aPay timesheet import file ---------------- */
+  // The hours file aPay takes in (e.g. Driftwood's "Pay 25" CSV): no
+  // header, one row per Employee per day -
+  //   Pay 25,DRW051,02,23-Nov-2026,,SAL,8.0,,,,,,,,,DWRH,
+  // It has hours but no clock times, so each day becomes a 07:00 start,
+  // ending after exactly those hours, with no break: CG Time then pays the
+  // same hours aPay does. Returns the rows in the template layout, or null
+  // if this isn't that kind of file. Codes other than SAL are left out
+  // (listed in .skipped).
+  function fromApayHours(aoa) {
+    const rows = (Array.isArray(aoa) ? aoa : []).filter(r => (r || []).some(c => String(c == null ? "" : c).trim() !== ""));
+    if (!rows.length) return null;
+    const isRow = r => /^\s*pay\s*\d+\s*$/i.test(String(r[0] || "")) && String(r[1] || "").trim() && toDateStr(r[3]) && /^[A-Z0-9]+$/i.test(String(r[5] || "").trim()) && isFinite(parseFloat(r[6]));
+    if (rows.filter(isRow).length < Math.max(1, rows.length * 0.9)) return null;
+    const days = new Map(), skipped = [];
+    for (const r of rows.filter(isRow)) {
+      const code = String(r[5]).trim().toUpperCase();
+      const key = String(r[1]).trim().toUpperCase() + "|" + toDateStr(r[3]);
+      if (code !== "SAL") { skipped.push(`${String(r[1]).trim()} ${toDateStr(r[3])} ${code} ${r[6]} h`); continue; }
+      const d = days.get(key) || { emp: String(r[1]).trim().toUpperCase(), job: String(r[2] == null ? "" : r[2]).trim(), date: toDateStr(r[3]), hours: 0 };
+      d.hours += parseFloat(r[6]);
+      days.set(key, d);
+    }
+    const out = [TEMPLATE_HEADERS.slice()];
+    for (const d of days.values()) {
+      const mins = Math.round(d.hours * 60);
+      const start = mins + 7 * 60 >= 24 * 60 ? 0 : 7 * 60, end = start + Math.min(mins, 24 * 60 - 1);
+      const hm = m => pad2(Math.floor(m / 60)) + ":" + pad2(m % 60);
+      const row = {};
+      Object.assign(row, { "Employee#": d.emp, "Job#": d.job, "Name": "", "Date": d.date, "Time In": hm(start), "Time Out": hm(end),
+        "Total Hours": Math.round(mins / 60 * 100) / 100, "Break Start": "", "Break End": "", "Break Hours": 0, "Hours to pay": Math.round(mins / 60 * 100) / 100 });
+      out.push(TEMPLATE_HEADERS.map(h => row[h]));
+    }
+    out.skipped = skipped;
+    return out;
+  }
+
   function parseSheet(aoa) {
+    const apay = fromApayHours(aoa);
+    if (apay) {
+      const parsed = parseSheet(apay);
+      parsed.layout = "aPay hours";
+      if (apay.skipped.length) parsed.problems.push(`Left out ${apay.skipped.length} line(s) that aren't SAL hours: ${apay.skipped.slice(0, 5).join("; ")}${apay.skipped.length > 5 ? "…" : ""}`);
+      return parsed;
+    }
     const out = { columns: {}, missing: [], rows: [], problems: [] };
     const rows = Array.isArray(aoa) ? aoa : [];
     // The header is the first row (of the first 15) that names both an
@@ -299,7 +343,7 @@
   // Columns for the blank template the page offers for download.
   const TEMPLATE_HEADERS = ["Employee#", "Job#", "Name", "Date", "Time In", "Time Out", "Total Hours", "Break Start", "Break End", "Break Hours", "Hours to pay"];
 
-  const api = { parseSheet, plan, mapHeaders, normHeader, toDateStr, toTimeStr, breakOverrideMinutes, TEMPLATE_HEADERS, LABELS };
+  const api = { parseSheet, fromApayHours, plan, mapHeaders, normHeader, toDateStr, toTimeStr, breakOverrideMinutes, TEMPLATE_HEADERS, LABELS };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else global.TimesheetImport = api;
 })(typeof window !== "undefined" ? window : globalThis);

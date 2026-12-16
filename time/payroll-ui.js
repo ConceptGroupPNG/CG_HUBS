@@ -226,13 +226,17 @@ async function renderEmployeePayTab(){
     <div class="filter-bar">
       <div class="filter-field"><label>Pay Group</label><select id="epPg">${pgs.map(c => `<option ${c===epFilters.payGroup?"selected":""}>${esc(c)}</option>`).join("") || "<option value=''>No Pay Groups</option>"}</select></div>
       <button class="print-btn" id="epReload">Reload</button>
+      <button class="print-btn" id="epImportOpen">Import from Excel</button>
     </div>
+    <div id="epImport"></div>
     <div id="epBody"><div class="panel"><div class="pay-note">Loading&hellip;</div></div></div>`;
   document.getElementById("epPg").addEventListener("change", e => { epFilters = { payGroup: e.target.value, employeeNumber: "" }; renderEmployeePayTab(); });
   document.getElementById("epReload").addEventListener("click", async () => { await loadPayCodes(true); await loadPayGroupPayData(epFilters.payGroup, true); renderEmployeePayBody(); });
+  document.getElementById("epImportOpen").addEventListener("click", () => { payImport = { pg: epFilters.payGroup }; renderPayImport(); });
   if(!epFilters.payGroup) { document.getElementById("epBody").innerHTML = ""; return; }
   await Promise.all([loadPayCodes(), loadPayGroupPayData(epFilters.payGroup)]);
   renderEmployeePayBody();
+  if(payImport && payImport.pg === epFilters.payGroup) renderPayImport(); else payImport = null;
 }
 
 function renderEmployeePayBody(){
@@ -493,9 +497,156 @@ function wireEmployeePayDetail(pg, emp, d){
 }
 
 /* =====================================================================
+   PAYROLL -> EMPLOYEE PAY -> IMPORT FROM EXCEL
+   Brings a Pay Group's pay set-up across from aPay in one go: Employees
+   (added to CG Time if new), pay details, recurring deductions, loans,
+   leave balances and this pay's Entries. The rules are in pay-import.js.
+   ===================================================================== */
+let payImport = null;   // { pg, fileName, data, busy } while the panel is open
+
+async function readWorkbookSheets(file){
+  await ensureXlsxLib();
+  const wb = XLSX.read(await file.arrayBuffer(), { type: "array", cellDates: false });
+  const sheets = {};
+  wb.SheetNames.forEach(n => { sheets[n] = XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: "" }); });
+  return sheets;
+}
+
+function payImportPlan(){
+  const pg = payImport.pg, d = payGroupPayData[pg];
+  return PayImport.plan(payImport.data, { payGroup: pg, employees: allEmployees, pay: d.pay, items: d.items, loans: d.loans,
+    leave: d.leave, entries: d.entries, codes: payCodesByCode(), periods: allPayPeriods, periodKey,
+    leaveCodes: PayrollSetup.LEAVE_TAKEN_CODES });
+}
+
+function renderPayImport(){
+  const host = document.getElementById("epImport");
+  if(!host) return;
+  if(!payImport){ host.innerHTML = ""; return; }
+  const pg = payImport.pg, d = payGroupPayData[pg];
+  const intro = `
+    <h3><span>&#128229;</span>Import ${esc(pg)}'s pay set-up from Excel <button class="print-btn" id="piClose" style="margin-left:auto;">Close</button></h3>
+    <div class="panel-sub">For bringing a Pay Group across from aPay. One workbook, one sheet for each kind of data: <b>Employees</b>, <b>Deductions</b>, <b>Loans</b>, <b>Leave</b>, <b>Entries</b> (and <b>aPay Results</b>, which Payroll &rarr; Results uses to compare). Any sheet can be left out. Nothing is saved until you press Import; Employees who aren't on CG Time yet are added to ${esc(pg)}; blank cells never clear what's already on file, and running the same file again adds nothing twice. Timesheet hours go in through Employees &rarr; Upload Timesheets.</div>
+    <div class="filter-bar" style="margin-top:10px;">
+      <input type="file" id="piFile" accept=".xlsx,.xls" style="display:none;">
+      <button class="print-btn" id="piChoose">Choose workbook&hellip;</button>
+      <button class="print-btn" id="piTemplate">Download blank template</button>
+      <span class="pay-note" id="piLoadMsg">${payImport.fileName ? "Loaded: <b>" + esc(payImport.fileName) + "</b>" : "No file chosen"}</span>
+    </div>`;
+  let body = "";
+  if(!d || d.state !== "ok") body = payGroupAccessHtml(pg, d);
+  else if(!payCodesItems) body = `<div class="pay-note warn">&#9888; Pay codes couldn't be loaded. Run setup/Setup-Payroll.ps1 first.</div>`;
+  else if(payImport.data){
+    const p = payImportPlan();
+    payImport.plan = p;
+    const c = p.counts;
+    const line = (label, k, what) => `<tr><td>${label}</td><td class="hrs">${c[k].create}</td><td class="hrs">${c[k].update}</td><td class="hrs">${c[k].same}</td><td style="font-size:11px;color:var(--ink-muted);">${what}</td></tr>`;
+    const needsExtras = d.extrasMissing && (c.leave.create + c.leave.update + c.entries.create) > 0;
+    const payRows = p.pay.filter(r => r.action !== "same" || r.warnings.length).map(r => `
+      <tr><td>${esc(r.employeeNumber)}</td><td>${esc(r.name)}</td><td>${r.action === "create" ? "Set up" : r.action === "update" ? "Change: " + esc(r.changes.join(", ")) : "No change"}</td>
+      <td style="font-size:11px;color:var(--status-warning);">${r.warnings.length ? "&#9888; " + esc(r.warnings.join(" · ")) : ""}</td></tr>`).join("");
+    body = `
+      <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;margin-top:6px;">
+        <div><table>
+          <thead><tr><th>What</th><th>New</th><th>Changed</th><th>Already there</th><th></th></tr></thead>
+          <tbody>
+            <tr><td>Employees added to CG Time</td><td class="hrs">${p.employees.length}</td><td class="hrs">&mdash;</td><td class="hrs">&mdash;</td><td style="font-size:11px;color:var(--ink-muted);">${esc(p.employees.map(e => e.fields.Title).slice(0, 6).join(", "))}${p.employees.length > 6 ? "&hellip;" : ""}</td></tr>
+            ${line("Pay details", "pay", "rate, tax, super, bank")}
+            ${line("Recurring deductions / allowances", "items", "")}
+            ${line("Loans", "loans", "")}
+            ${line("Opening leave balances", "leave", "")}
+            ${line("Entries for a pay", "entries", "leave taken, one-offs")}
+          </tbody></table>
+          <div class="pay-note" style="margin-top:6px;">Sheets found: ${esc(payImport.data.found.join(", ") || "none")}${payImport.data.apay.length ? ` &middot; aPay Results: ${payImport.data.apay.length} rows (use them on Payroll &rarr; Results &rarr; Compare with aPay)` : ""}</div>
+          ${needsExtras ? `<div class="pay-note warn" style="margin-top:6px;">&#9888; ${esc(pg)}'s Entries and Leave lists don't exist yet: run setup/Setup-Payroll.ps1 again first, or those rows can't be saved.</div>` : ""}
+          <div style="margin-top:10px;"><button class="print-btn primary" id="piImport" ${p.writes && !needsExtras && !payImport.busy ? "" : "disabled"}>Import ${p.writes} change${p.writes === 1 ? "" : "s"}</button> <span class="pay-note" id="piMsg" style="${payImport.result ? `color:${payImport.result.error ? "var(--status-warning)" : "var(--status-success, green)"};` : ""}">${payImport.result ? esc(payImport.result.text) : ""}</span></div>
+        </div>
+        <div>
+          ${p.problems.length ? `<div class="pay-note warn" style="font-weight:700;">Left out (${p.problems.length})</div><div style="max-height:180px;overflow:auto;font-size:11px;">${p.problems.map(m => `<div>&bull; ${esc(m)}</div>`).join("")}</div>` : `<div class="pay-note">Nothing left out.</div>`}
+          ${p.warnings.length ? `<div class="pay-note warn" style="font-weight:700;margin-top:8px;">Check after importing (${p.warnings.length})</div><div style="max-height:180px;overflow:auto;font-size:11px;">${p.warnings.map(m => `<div>&bull; ${esc(m)}</div>`).join("")}</div>` : ""}
+        </div>
+      </div>
+      ${payRows ? `<details style="margin-top:10px;"><summary class="pay-note" style="cursor:pointer;">Pay details, Employee by Employee</summary><table style="margin-top:6px;"><thead><tr><th>Employee #</th><th>Name</th><th>Import will</th><th>Check</th></tr></thead><tbody>${payRows}</tbody></table></details>` : ""}`;
+  }
+  host.innerHTML = `<div class="panel" style="margin-bottom:16px;">${intro}${body}</div>`;
+  document.getElementById("piClose").addEventListener("click", () => { payImport = null; renderPayImport(); });
+  document.getElementById("piChoose").addEventListener("click", () => document.getElementById("piFile").click());
+  document.getElementById("piTemplate").addEventListener("click", downloadPayImportTemplate);
+  document.getElementById("piFile").addEventListener("change", async e => {
+    const file = e.target.files && e.target.files[0];
+    if(!file) return;
+    const msg = document.getElementById("piLoadMsg");
+    msg.textContent = `Reading ${file.name}…`;
+    try{
+      const sheets = await readWorkbookSheets(file);
+      payImport = { pg, fileName: file.name, data: PayImport.readWorkbook(sheets), result: null };
+      renderPayImport();
+    }catch(err){ msg.textContent = `Couldn't read ${file.name}: ${err.message}`; }
+  });
+  const btn = document.getElementById("piImport");
+  if(btn) btn.addEventListener("click", runPayImport);
+}
+
+async function downloadPayImportTemplate(){
+  try{
+    await ensureXlsxLib();
+    const wb = XLSX.utils.book_new();
+    Object.entries(PayImport.TEMPLATE).forEach(([name, head]) => XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([head]), name));
+    XLSX.writeFile(wb, `CG_Time_Pay_Import_Template.xlsx`);
+  }catch(err){ cgAlert(`Couldn't make the template: ${err.message}`); }
+}
+
+async function runPayImport(){
+  const pg = payImport.pg, p = payImport.plan, L = PayrollSetup.listsFor(pg);
+  const msg = document.getElementById("piMsg");
+  const c = p.counts;
+  const ok = await cgConfirm(
+    `Import into ${pg} from ${payImport.fileName}:\n\n` +
+    (p.employees.length ? `• add ${p.employees.length} Employee${p.employees.length === 1 ? "" : "s"} to CG Time\n` : "") +
+    `• pay details: ${c.pay.create} new, ${c.pay.update} changed\n• recurring deductions / allowances: ${c.items.create} new, ${c.items.update} changed\n` +
+    `• loans: ${c.loans.create} new\n• leave balances: ${c.leave.create} new, ${c.leave.update} changed\n• entries: ${c.entries.create} new\n\n` +
+    (p.problems.length ? `${p.problems.length} row${p.problems.length === 1 ? "" : "s"} with a problem will be left out.\n\n` : "") + `Go ahead?`,
+    { title: "Import pay set-up", okLabel: "Import" });
+  if(!ok) return;
+  payImport.busy = true;
+  document.getElementById("piImport").disabled = true;
+  const enteredBy = `${currentUserLabel()} (Excel import: ${payImport.fileName})`.slice(0, 250);
+  const steps = [];
+  p.employees.forEach(e => steps.push([`Adding ${e.fields.Title}`, () => graphCreateItem("CG_Employees", Object.assign({ DefaultBreakMinutes: DEFAULT_BREAK_MINUTES }, e.fields))]));
+  const put = (list, label) => x => {
+    if(x.action === "create") steps.push([label(x), () => graphCreateItem(list, x.fields)]);
+    else if(x.action === "update") steps.push([label(x), () => graphUpdateItem(list, x.id, x.fields)]);
+  };
+  p.pay.forEach(put(L.employees, x => `Pay details for ${x.employeeNumber}`));
+  p.items.forEach(put(L.items, x => `${x.code} for ${x.employeeNumber}`));
+  p.loans.forEach(put(L.loans, x => `${x.code} loan for ${x.employeeNumber}`));
+  p.leave.forEach(put(L.leave, x => `Leave balance for ${x.employeeNumber}`));
+  p.entries.forEach(x => { if(x.action === "create") steps.push([`Entry for ${x.employeeNumber}`, () => graphCreateItem(L.entries, Object.assign({ EnteredBy: enteredBy }, x.fields))]); });
+  let done = 0;
+  try{
+    for(const [label, fn] of steps){
+      msg.style.color = "var(--ink-muted)";
+      msg.textContent = `${label}… (${done + 1} of ${steps.length})`;
+      try{ await fn(); }catch(err){ throw new Error(`${label}: ${err.message}`); }
+      done++;
+    }
+    payImport.result = { text: `Imported ${done} change${done === 1 ? "" : "s"}.` };
+  }catch(err){
+    payImport.result = { error: true, text: `Stopped after ${done} of ${steps.length} — ${err.message}. What was saved stays saved: fix the problem and import the same file again to finish.` };
+  }
+  allEmployees = await fetchAllListItems("CG_Employees");
+  await loadPayGroupPayData(pg, true);
+  payImport.busy = false;
+  renderEmployeePayBody();
+  renderPayImport();
+}
+
+/* =====================================================================
    PAYROLL -> RESULTS (preview: calculated live, nothing saved yet)
    ===================================================================== */
 let resFilters = { periodKey: "", payGroup: "", open: "" };
+// The aPay figures loaded for "Compare with aPay" (parallel run): { fileName, apay rows }.
+let resCompare = null;
 
 async function renderPayrollResultsTab(){
   const container = document.getElementById("empTabContent");
@@ -509,6 +660,9 @@ async function renderPayrollResultsTab(){
       <div class="filter-field"><label>Pay Group</label><select id="resPg">${pgs.map(c => `<option ${c===resFilters.payGroup?"selected":""}>${esc(c)}</option>`).join("")}</select></div>
       <button class="print-btn" id="resReload">Recalculate</button>
       <button class="print-btn" id="resCsv">Download (Excel CSV)</button>
+      <input type="file" id="resCmpFile" accept=".xlsx,.xls" style="display:none;">
+      <button class="print-btn" id="resCmp">${resCompare ? "Compare: " + esc(resCompare.fileName) : "Compare with aPay&hellip;"}</button>
+      ${resCompare ? '<button class="print-btn" id="resCmpClear">Stop comparing</button>' : ""}
     </div>
     <div id="resBody"><div class="panel"><div class="pay-note">Calculating&hellip;</div></div></div>`;
   document.getElementById("resPeriod").value = resFilters.periodKey;
@@ -516,6 +670,19 @@ async function renderPayrollResultsTab(){
   document.getElementById("resPg").addEventListener("change", async e => { resFilters.payGroup = e.target.value; resFilters.open = ""; await loadPayGroupPayData(resFilters.payGroup); renderPayrollResultsBody(); });
   document.getElementById("resReload").addEventListener("click", async () => { await loadPayCodes(true); await loadPayGroupPayData(resFilters.payGroup, true); renderPayrollResultsBody(); });
   document.getElementById("resCsv").addEventListener("click", downloadResultsCsv);
+  document.getElementById("resCmp").addEventListener("click", () => document.getElementById("resCmpFile").click());
+  document.getElementById("resCmpFile").addEventListener("change", async e => {
+    const file = e.target.files && e.target.files[0];
+    if(!file) return;
+    try{
+      const data = PayImport.readWorkbook(await readWorkbookSheets(file));
+      if(!data.apay.length){ cgAlert(`${file.name} has no "aPay Results" sheet (Employee#, Gross, Tax, Super, Employer Super, Deductions, Net).`); return; }
+      resCompare = { fileName: file.name, apay: data.apay };
+      renderPayrollResultsTab();
+    }catch(err){ cgAlert(`Couldn't read ${file.name}: ${err.message}`); }
+  });
+  const cmpClear = document.getElementById("resCmpClear");
+  if(cmpClear) cmpClear.addEventListener("click", () => { resCompare = null; renderPayrollResultsTab(); });
   await Promise.all([loadPayCodes(), loadPayGroupPayData(resFilters.payGroup)]);
   renderPayrollResultsBody();
 }
@@ -562,6 +729,17 @@ function renderPayrollResultsBody(){
   const res = payrollResultsFor(period, pg);
   const t = res.totals;
   const tile = (label, value, sub) => `<div class="ts-stat"><div class="ts-stat-label" style="font-size:11px;color:var(--ink-muted);text-transform:uppercase;letter-spacing:.06em;">${label}</div><div style="font-size:20px;font-weight:700;margin-top:4px;">${value}</div>${sub ? `<div style="font-size:11px;color:var(--ink-muted);">${sub}</div>` : ""}</div>`;
+  const cmp = resCompare ? PayImport.compare(res.rows.map(r => ({ employeeNumber: r.emp.fields.EmployeeNumber, result: r.result })), resCompare.apay) : null;
+  const cmpBy = cmp ? Object.fromEntries(cmp.rows.map(c => [c.employeeNumber, c])) : {};
+  const cmpLabels = { gross: "gross", tax: "tax", super: "super", superEmployer: "employer super", deductions: "deductions", net: "nett" };
+  const cmpCells = num => {
+    if(!cmp) return "";
+    const c = cmpBy[String(num).toUpperCase()];
+    if(!c || c.status === "cg-only") return `<td class="hrs" style="color:var(--ink-muted);">not in aPay</td><td></td>`;
+    if(c.status === "not-calculated") return `<td class="hrs">${fmtK(c.apay.net)}</td><td style="color:var(--status-warning);">&#9888;</td>`;
+    const tip = c.off.map(k => `${cmpLabels[k]}: CG ${fmtK(c.cg[k])} / aPay ${fmtK(c.apay[k])}`).join("; ");
+    return `<td class="hrs">${fmtK(c.apay.net)}</td><td class="hrs" title="${esc(tip)}" style="${c.status === "match" ? "color:var(--status-success, green);" : "color:var(--status-warning);font-weight:700;"}">${c.status === "match" ? (c.diff.net ? fmtK(c.diff.net) : "&#10003;") : "&#9888; " + esc(c.off.map(k => cmpLabels[k]).join(", "))}</td>`;
+  };
   const rowsHtml = res.rows.map(r => {
     const num = r.emp.fields.EmployeeNumber, x = r.result;
     const open = resFilters.open === num;
@@ -573,9 +751,9 @@ function renderPayrollResultsBody(){
     return `
       <tr class="payres-row" data-emp="${esc(num)}" style="cursor:pointer;">
         <td>${esc(num)}</td><td>${esc(r.emp.fields.Title||"")}</td>${main}
-        <td style="font-size:11px;color:var(--status-warning);">${x && warn.length ? "&#9888; " + esc(warn.join(" · ")) : ""}</td>
+        ${cmpCells(num)}<td style="font-size:11px;color:var(--status-warning);">${x && warn.length ? "&#9888; " + esc(warn.join(" · ")) : ""}</td>
       </tr>
-      ${open && x ? `<tr><td colspan="9" style="background:var(--surface-sunken, rgba(0,0,0,.03));">${resultBreakdownHtml(r)}</td></tr>` : ""}`;
+      ${open && x ? `<tr><td colspan="${cmp ? 11 : 9}" style="background:var(--surface-sunken, rgba(0,0,0,.03));">${resultBreakdownHtml(r)}</td></tr>` : ""}`;
   }).join("");
   body.innerHTML = `
     <div class="panel" style="margin-bottom:16px;">
@@ -592,11 +770,12 @@ function renderPayrollResultsBody(){
         ${tile("Nett", "K" + fmtK(t.net), t.warnings ? `${t.warnings} with warnings` : "")}
       </div>
     </div>
+    ${cmp ? compareSummaryHtml(cmp) : ""}
     <div class="panel">
       <table>
-        <thead><tr><th>Employee #</th><th>Name</th><th>Hours</th><th>Gross</th><th>Tax</th><th>Super</th><th>Deductions</th><th>Nett</th><th>Check</th></tr></thead>
-        <tbody>${rowsHtml || '<tr><td colspan="9">No active Employees in this Pay Group.</td></tr>'}</tbody>
-        <tfoot><tr style="font-weight:700;"><td colspan="3">Total</td><td class="hrs">${fmtK(t.gross)}</td><td class="hrs">${fmtK(t.tax)}</td><td class="hrs">${fmtK(t.superEmployee + t.superExtra)}</td><td class="hrs">${fmtK(t.deductions + t.sacrifice)}</td><td class="hrs">${fmtK(t.net)}</td><td></td></tr></tfoot>
+        <thead><tr><th>Employee #</th><th>Name</th><th>Hours</th><th>Gross</th><th>Tax</th><th>Super</th><th>Deductions</th><th>Nett</th>${cmp ? "<th>aPay nett</th><th>vs aPay</th>" : ""}<th>Check</th></tr></thead>
+        <tbody>${rowsHtml || `<tr><td colspan="${cmp ? 11 : 9}">No active Employees in this Pay Group.</td></tr>`}</tbody>
+        <tfoot><tr style="font-weight:700;"><td colspan="3">Total</td><td class="hrs">${fmtK(t.gross)}</td><td class="hrs">${fmtK(t.tax)}</td><td class="hrs">${fmtK(t.superEmployee + t.superExtra)}</td><td class="hrs">${fmtK(t.deductions + t.sacrifice)}</td><td class="hrs">${fmtK(t.net)}</td>${cmp ? `<td class="hrs">${fmtK(cmp.totals.net.apay)}</td><td class="hrs">${fmtK(cmp.totals.net.cg - cmp.totals.net.apay)}</td>` : ""}<td></td></tr></tfoot>
       </table>
     </div>`;
   body.querySelectorAll(".payres-row[data-emp]").forEach(tr => tr.addEventListener("click", () => {
@@ -604,6 +783,23 @@ function renderPayrollResultsBody(){
     resFilters.open = resFilters.open === num ? "" : num;
     renderPayrollResultsBody();
   }));
+}
+
+// Parallel run: CG Time's figures beside what aPay paid.
+function compareSummaryHtml(cmp){
+  const names = { gross: "Gross", tax: "Tax", super: "Super (employee)", superEmployer: "Super (employer)", deductions: "Deductions", net: "Nett" };
+  const rows = Object.keys(names).map(k => {
+    const t = cmp.totals[k], dif = Math.round((t.cg - t.apay) * 100) / 100;
+    return `<tr><td>${names[k]}</td><td class="hrs">${fmtK(t.cg)}</td><td class="hrs">${fmtK(t.apay)}</td><td class="hrs" style="${Math.abs(dif) > 0.5 ? "color:var(--status-warning);font-weight:700;" : ""}">${fmtK(dif)}</td></tr>`;
+  }).join("");
+  return `
+    <div class="panel" style="margin-bottom:16px;">
+      <h3><span>&#9878;</span>Compared with aPay <span class="badge" style="margin-left:8px;">${esc(resCompare.fileName)}</span></h3>
+      <div class="panel-sub"><b>${cmp.match}</b> Employee${cmp.match === 1 ? "" : "s"} match aPay (within ${Math.round(cmp.tolerance * 100)} toea on every figure)${cmp.differ ? `, <b style="color:var(--status-warning);">${cmp.differ}</b> differ &mdash; hover over &#9888; in the table for which figures` : ""}.
+        ${cmp.cgOnly ? ` ${cmp.cgOnly} calculated here aren't in the aPay figures.` : ""}${cmp.apayOnly.length ? ` In aPay but not calculated here: ${esc(cmp.apayOnly.join(", "))}.` : ""}
+        Differences of a toea or two are rounding: aPay rounds each day's pay and some half-toea amounts differently.</div>
+      <table style="margin-top:8px;max-width:520px;"><thead><tr><th></th><th>CG Time</th><th>aPay</th><th>Difference</th></tr></thead><tbody>${rows}</tbody></table>
+    </div>`;
 }
 
 function resultBreakdownHtml(r){
@@ -730,10 +926,10 @@ function renderPayrollEntriesBody(){
   }
 
   // B. One-off allowances and deductions
-  const codes = payCodeObjects().filter(c => c.active && (c.type === "Allowance" || c.type === "Deduction"));
+  const codes = payCodeObjects().filter(c => c.active && (c.type === "Allowance" || c.type === "Deduction" || c.code === "SAL"));
   const oneOffs = (d.entries || []).filter(x => String(x.fields.PayPeriodKey) === String(pKey) && (x.fields.EntryType === "Allowance" || x.fields.EntryType === "Deduction"));
   const byCode = payCodesByCode();
-  const oneOffRows = oneOffs.map(x => `<tr><td>${esc(x.fields.Title)}</td><td>${esc(empName(x.fields.Title))}</td><td><b>${esc(x.fields.Code)}</b> ${esc((byCode[String(x.fields.Code).toUpperCase()]||{}).description || "")}</td><td>${esc(x.fields.EntryType)}</td><td class="hrs">${fmtK(x.fields.Amount)}</td><td>${esc(x.fields.Note||"")}</td><td><button class="admin-toggle deactivate ent-del" data-id="${esc(x.id)}"${dis}>Remove</button></td></tr>`).join("");
+  const oneOffRows = oneOffs.map(x => `<tr><td>${esc(x.fields.Title)}</td><td>${esc(empName(x.fields.Title))}</td><td><b>${esc(x.fields.Code)}</b> ${esc((byCode[String(x.fields.Code).toUpperCase()]||{}).description || "")}</td><td>${esc(x.fields.EntryType)}</td><td class="hrs">${x.fields.Amount ? fmtK(x.fields.Amount) : x.fields.Hours ? `${Number(x.fields.Hours).toFixed(2)} h` : "0.00"}</td><td>${esc(x.fields.Note||"")}${x.fields.FromDate && String(x.fields.Code).toUpperCase() === "SAL" ? ` (worked ${esc(fmtDateDMY(x.fields.FromDate))})` : ""}</td><td><button class="admin-toggle deactivate ent-del" data-id="${esc(x.id)}"${dis}>Remove</button></td></tr>`).join("");
   const empOptions = emps.map(e => `<option value="${esc(e.fields.EmployeeNumber)}">${esc(e.fields.EmployeeNumber)} — ${esc(e.fields.Title||"")}</option>`).join("");
 
   // C. Leave taken
@@ -756,8 +952,9 @@ function renderPayrollEntriesBody(){
       <table style="margin-top:8px;"><thead><tr><th>Employee #</th><th>Name</th><th>Code</th><th>Type</th><th>K</th><th>Note</th><th></th></tr></thead><tbody>${oneOffRows || '<tr><td colspan="7">None.</td></tr>'}</tbody></table>
       <div class="admin-form" style="margin-top:10px;">
         ${epField("Employee", `<select id="entOneEmp">${empOptions}</select>`)}
-        ${epField("Code", `<select id="entOneCode">${codes.map(c => `<option value="${esc(c.code)}">${esc(c.code)} — ${esc(c.description)}</option>`).join("")}</select>`)}
-        ${epField("K", epInput("entOneAmt", "", "number", 'step="0.01" min="0"'))}
+        ${epField("Code", `<select id="entOneCode">${codes.map(c => `<option value="${esc(c.code)}">${esc(c.code)} — ${esc(c.type === "Salary" ? "Hours from an earlier pay (enter the hours and the day worked)" : c.description)}</option>`).join("")}</select>`)}
+        ${epField("K", epInput("entOneAmt", "", "number", 'step="0.01" min="0"'), "or hours, for SAL")}
+        ${epField("Day worked", epInput("entOneDay", "", "date"), "SAL only")}
         ${epField("Note", epInput("entOneNote", ""))}
         <div><button class="admin-submit" id="entOneAdd"${dis}>+ Add</button></div>
       </div>
@@ -820,9 +1017,13 @@ function wirePayrollEntries(pg, period, d, holidays){
     const amt = Number(document.getElementById("entOneAmt").value);
     const c = payCodesByCode()[code];
     if(!num || !c){ reportRowMsg(msg, "Choose an Employee and a pay code.", true); return; }
-    if(!(amt > 0)){ reportRowMsg(msg, "Enter the amount.", true); return; }
+    if(!(amt > 0)){ reportRowMsg(msg, c.type === "Salary" ? "Enter the hours." : "Enter the amount.", true); return; }
+    const dayWorked = document.getElementById("entOneDay").value;
+    if(c.type === "Salary" && !dayWorked){ reportRowMsg(msg, "Enter the day the hours were worked.", true); return; }
     try{
-      await graphCreateItem(L.entries, Object.assign(base(num), { EntryType: c.type === "Allowance" ? "Allowance" : "Deduction", Code: code, Amount: amt,
+      await graphCreateItem(L.entries, Object.assign(base(num), c.type === "Salary"
+        ? { EntryType: "Allowance", Code: code, Hours: amt, FromDate: dayWorked, ToDate: dayWorked, Note: document.getElementById("entOneNote").value.trim() }
+        : { EntryType: c.type === "Allowance" ? "Allowance" : "Deduction", Code: code, Amount: amt,
         FromDate: start, ToDate: end, Note: document.getElementById("entOneNote").value.trim() }));
       await reload();
     }catch(err){ reportRowMsg(msg, `Couldn't add — ${err.message}`, true); }

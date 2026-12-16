@@ -16,6 +16,7 @@
 <script src="../shared/png-payroll.js"></script>
 <script src="payroll-setup.js"></script>
 <script src="bank-file.js"></script>
+<script src="pay-import.js"></script>
 <script>
   // Phone view (Nov 2026): on a phone CG Time shows just the two Dashboard
   // tabs, in a one-column layout. Set here, before the page is drawn.
@@ -5170,10 +5171,13 @@ async function loadTimesheetFile(file){
     // raw cells (Excel serials, not Date objects) — timesheet-import.js
     // turns them into dates/times itself, with no time-zone shifting.
     const wb = XLSX.read(buf, { type: "array", cellDates: false });
-    const ws = wb.Sheets[wb.SheetNames[0]];
+    // A workbook with several sheets (e.g. a pay import workbook) can hold
+    // the hours on a sheet named "Timesheet"; otherwise the first sheet.
+    const sheetName = wb.SheetNames.find(n => /^\s*timesheets?\s*$/i.test(n)) || wb.SheetNames[0];
+    const ws = wb.Sheets[sheetName];
     const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: "" });
     const parsed = TimesheetImport.parseSheet(aoa);
-    tsUpload = { fileName: file.name, sheetName: wb.SheetNames[0], parsed, newEmps: {}, overwrite: true, busy: false };
+    tsUpload = { fileName: file.name, sheetName, parsed, newEmps: {}, overwrite: true, busy: false };
     renderTimesheetUploadTab();
   }catch(err){
     console.error(err);
@@ -5342,7 +5346,7 @@ function renderTimesheetUploadBody(){
   body.innerHTML = `
     <div class="panel" style="margin-bottom:16px;">
       <h3><span>&#128196;</span>${esc(fileName)}</h3>
-      <div class="panel-sub" style="margin-bottom:8px;">Sheet "${esc(tsUpload.sheetName)}" &middot; ${parsed.rows.length} row${parsed.rows.length===1?"":"s"} &middot; ${empCount} Employee${empCount===1?"":"s"} &middot; ${esc(range)}${parsed.problems.length ? ` &middot; <span style="color:var(--status-warning);">${parsed.problems.map(esc).join(" ")}</span>` : ""}</div>
+      <div class="panel-sub" style="margin-bottom:8px;">Sheet "${esc(tsUpload.sheetName)}"${parsed.layout === "aPay hours" ? " (aPay timesheet import file: hours only, so each day is entered as a 07:00 start with no break, paying exactly those hours)" : ""} &middot; ${parsed.rows.length} row${parsed.rows.length===1?"":"s"} &middot; ${empCount} Employee${empCount===1?"":"s"} &middot; ${esc(range)}${parsed.problems.length ? ` &middot; <span style="color:var(--status-warning);">${parsed.problems.map(esc).join(" ")}</span>` : ""}</div>
       <div style="font-size:12px;margin-bottom:10px;">${summaryBits}</div>
       <div class="te-save-bar" style="flex-wrap:wrap;gap:12px;">
         <button class="admin-submit" id="tsuImportBtn" ${(toWrite || toAdd) && !tsUpload.busy ? "" : "disabled"}>Import ${toWrite} day${toWrite===1?"":"s"}${toAdd ? ` + add ${toAdd} Employee${toAdd===1?"":"s"}` : ""}</button>
