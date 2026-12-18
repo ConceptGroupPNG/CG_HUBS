@@ -1,5 +1,5 @@
 /* =====================================================================
-   CG TIME - Payroll screens: Settings -> Pay Codes, Payroll -> Employee
+   CG TIME - Payroll screens: Setup -> Pay Codes, Payroll -> Employee
    Pay and Payroll -> Results. Loaded after the main script in index.html
    and uses its helpers (esc, fetchAllListItems, graphCreateItem, ...).
    The rules live in payroll-setup.js; the pay calculation in
@@ -52,7 +52,7 @@ async function loadPayGroupPayData(pg, force){
 
 function payGroupAccessHtml(pg, d){
   if(!d) return "";
-  if(d.state === "denied") return `<div class="panel"><div class="pay-note">&#128274; You don't have access to <b>${esc(pg)}</b>'s pay. Only its Pay Master, its approvers and the CG Time Payroll Admins can open it (Settings &rarr; Pay Groups).</div></div>`;
+  if(d.state === "denied") return `<div class="panel"><div class="pay-note">&#128274; You don't have access to <b>${esc(pg)}</b>'s pay. Only its Pay Master, its approvers and the CG Time Payroll Admins can open it (Setup &rarr; Pay Groups).</div></div>`;
   if(d.state === "missing") return `<div class="panel"><div class="pay-note warn">&#9888; <b>${esc(pg)}</b>'s pay lists haven't been created yet. Run <b>setup/Setup-Payroll.ps1</b> (it creates them and locks them to the Pay Master, approvers and payroll admins).</div></div>`;
   if(d.state === "error") return `<div class="panel"><div class="pay-note warn">&#9888; Couldn't load ${esc(pg)}'s pay: ${esc(d.message)}</div></div>`;
   return "";
@@ -265,7 +265,7 @@ function renderEmployeePayBody(){
   body.innerHTML = `
     <div class="panel" style="margin-bottom:16px;">
       <h3><span>&#128179;</span>${esc(pg)} &mdash; Employee pay details</h3>
-      <div class="panel-sub">Each Employee's rate, tax, super and how they're paid, plus their recurring allowances and deductions and any loans being paid off. Only ${esc(pg)}'s Pay Master, approvers and the payroll admins can see this. Click an Employee to set them up or make changes. Paid By (Hours / Salary) is set on Employees.</div>
+      <div class="panel-sub">Each Employee's rate, tax, super and how they're paid, plus their recurring allowances and deductions and any loans being paid off. Only ${esc(pg)}'s Pay Master, approvers and the payroll admins can see this. Click an Employee to set them up or make changes. Paid By (Hours / Salary) is set on Setup &rarr; Employees.</div>
       <div class="filter-bar" style="margin:10px 0 0;padding:0;box-shadow:none;background:none;">
         <div class="filter-field" style="flex:0 1 320px;"><label>Search</label><input type="search" id="epSearch" placeholder="Employee # or name" value="${esc(epSearch)}" autocomplete="off"></div>
         <span class="pay-note" id="epCount" style="align-self:flex-end;padding-bottom:8px;"></span>
@@ -481,7 +481,7 @@ function wireEmployeePayDetail(pg, emp, d){
   document.getElementById("epLoanAdd").addEventListener("click", async () => {
     const msg = document.getElementById("epLoanMsg");
     const amt = n("epLoanAmt"), rep = n("epLoanRep");
-    if(!v("epLoanCode")){ reportRowMsg(msg, "There are no loan codes on Settings → Pay Codes yet.", true); return; }
+    if(!v("epLoanCode")){ reportRowMsg(msg, "There are no loan codes on Setup → Pay Codes yet.", true); return; }
     if(!(amt > 0) || !(rep > 0)){ reportRowMsg(msg, "Enter the amount and the repayment per pay.", true); return; }
     try{
       await graphCreateItem(L.loans, { Title: num, Code: v("epLoanCode"), Principal: amt, Repayment: rep, DateTaken: v("epLoanTaken"), FirstDeductionDate: v("epLoanFirst"), Status: "Active", Note: v("epLoanNote") });
@@ -536,7 +536,7 @@ function renderPayImport(){
   const pg = payImport.pg, d = payGroupPayData[pg];
   const intro = `
     <h3><span>&#128229;</span>Import ${esc(pg)}'s pay set-up from Excel <button class="print-btn" id="piClose" style="margin-left:auto;">Close</button></h3>
-    <div class="panel-sub">For bringing a Pay Group across from aPay. One workbook, one sheet for each kind of data: <b>Employees</b>, <b>Deductions</b>, <b>Loans</b>, <b>Leave</b>, <b>Entries</b> (and <b>aPay Results</b>, which Payroll &rarr; Results uses to compare). Any sheet can be left out. Nothing is saved until you press Import; Employees who aren't on CG Time yet are added to ${esc(pg)}; blank cells never clear what's already on file, and running the same file again adds nothing twice. Timesheet hours go in through Employees &rarr; Upload Timesheets.</div>
+    <div class="panel-sub">For bringing a Pay Group across from aPay. One workbook, one sheet for each kind of data: <b>Employees</b>, <b>Deductions</b>, <b>Loans</b>, <b>Leave</b>, <b>Entries</b> (and <b>aPay Results</b>, which Payroll &rarr; Results uses to compare). Any sheet can be left out. Nothing is saved until you press Import; Employees who aren't on CG Time yet are added to ${esc(pg)}; blank cells never clear what's already on file, and running the same file again adds nothing twice. Timesheet hours go in through Time &amp; Attendance &rarr; Upload Timesheets.</div>
     <div class="filter-bar" style="margin-top:10px;">
       <input type="file" id="piFile" accept=".xlsx,.xls" style="display:none;">
       <button class="print-btn" id="piChoose">Choose workbook&hellip;</button>
@@ -1069,7 +1069,7 @@ function renderPayrollEntriesBody(){
   // A. Overtime to approve
   let otHtml;
   if(policy === "Not paid"){
-    otHtml = `<div class="pay-note">Overtime for ${esc(pg)} is <b>Not paid</b>: every hour is paid at the ordinary rate, so there is nothing to approve (Settings &rarr; Pay Groups).</div>`;
+    otHtml = `<div class="pay-note">Overtime for ${esc(pg)} is <b>Not paid</b>: every hour is paid at the ordinary rate, so there is nothing to approve (Setup &rarr; Pay Groups).</div>`;
   } else {
     const rows = summary.rows.map(r => {
       const emp = r.employee, num = emp.fields.EmployeeNumber;
@@ -1524,7 +1524,7 @@ function disbursementsSectionsHtml(r){
       <tfoot><tr style="font-weight:700;"><td colspan="4">${esc(f.fund)} total</td><td class="hrs">${fmtK(f.employee)}</td><td class="hrs">${fmtK(f.employer)}</td><td class="hrs">${fmtK(f.total)}</td></tr></tfoot></table>`).join("") : `<div class="pay-note">No super this pay.</div>`;
 
   const payees = d.payees.length ? d.payees.map(p => `
-    <h4 style="margin:12px 0 4px;">${esc(p.code)} &middot; ${esc(p.payee)} <span class="pay-note">${p.branch || p.account ? `${esc(p.branch)} ${esc(p.account)}${p.reference ? " &middot; ref " + esc(p.reference) : ""}` : '<span class="warn">no bank details on Settings &rarr; Pay Codes</span>'}</span></h4>
+    <h4 style="margin:12px 0 4px;">${esc(p.code)} &middot; ${esc(p.payee)} <span class="pay-note">${p.branch || p.account ? `${esc(p.branch)} ${esc(p.account)}${p.reference ? " &middot; ref " + esc(p.reference) : ""}` : '<span class="warn">no bank details on Setup &rarr; Pay Codes</span>'}</span></h4>
     <table>${head(["Employee #", "Name", "Amount"])}<tbody>${p.lines.map(l => tr([[esc(l.num)], [esc(l.name)], money(l.amount)])).join("")}</tbody>${tot(`${esc(p.code)} total`, 2, p.total)}</table>`).join("") : `<div class="pay-note">No deductions paid on to others this pay.</div>`;
 
   const kept = d.kept.length ? `<table>${head(["Code", "What", "Employees", "Total"])}<tbody>${d.kept.map(k => tr([[esc(k.code)], [esc(k.description)], [k.lines.map(l => `${esc(l.num)} ${fmtK(l.amount)}`).join(", "), ""], money(k.total)])).join("")}</tbody>${tot("Total kept", 3, T.kept)}</table>` : `<div class="pay-note">None.</div>`;

@@ -699,9 +699,9 @@
     <div class="nav-item" data-view="timesheets"><span class="ic">&#128337;</span>Timesheets <span style="margin-left:auto;background:var(--status-warning);color:#2a1c00;font-size:10px;font-weight:700;border-radius:10px;padding:1px 6px;" id="navExceptionsBadge">·</span></div>
 
 
-    <div class="nav-group">Employee Time</div>
-    <div class="nav-item" data-view="settings"><span class="ic">&#9881;</span>Settings</div>
-    <div class="nav-item" data-view="employees"><span class="ic">&#128100;</span>Employees</div>
+    <div class="nav-group">People &amp; Pay</div>
+    <div class="nav-item" data-view="settings"><span class="ic">&#9881;</span>Setup</div>
+    <div class="nav-item" data-view="employees"><span class="ic">&#9201;</span>Time &amp; Attendance</div>
     <div class="nav-item" data-view="payroll"><span class="ic">&#128176;</span>Payroll</div>
 
     <div class="nav-group">Report</div>
@@ -970,9 +970,9 @@ document.getElementById("signoutBtn").addEventListener("click", ()=>{
 });
 const VIEW_TITLES = {
   "dashboard": "Dashboard",
-  "employees": "Employees",
+  "employees": "Time & Attendance",
   "payroll": "Payroll",
-  "settings": "Settings",
+  "settings": "Setup",
   "time-entries": "Time Entries",
   "timesheets": "Timesheets",
   "reports": "Reports",
@@ -3272,7 +3272,7 @@ function renderShiftsTab(){
   container.innerHTML = `
     <div class="panel" style="margin-bottom:16px;">
       <h3><span>&#9200;</span>Shifts</h3>
-      <div class="panel-sub">Shift templates for Time In/Out and Break Length &mdash; e.g. Normal 08:00&ndash;17:00, Guard_Day 06:00&ndash;18:00, Guard_Night 18:00&ndash;06:00. Assign a Default Shift to an Employee (from the Employees tab) to pre-fill their days in Time Entry, and pick a Shift on any individual day to fill that day from it instead. Days Worked (M T W T F S S) is which weekdays this Shift runs on &mdash; toggle whichever apply, it's per Shift. Click a row to edit it. Writes straight to CG_Shifts.</div>
+      <div class="panel-sub">Shift templates for Time In/Out and Break Length &mdash; e.g. Normal 08:00&ndash;17:00, Guard_Day 06:00&ndash;18:00, Guard_Night 18:00&ndash;06:00. Assign a Default Shift to an Employee (on the Employees tab) to pre-fill their days in Time Entry, and pick a Shift on any individual day to fill that day from it instead. Days Worked (M T W T F S S) is which weekdays this Shift runs on &mdash; toggle whichever apply, it's per Shift. Click a row to edit it. Writes straight to CG_Shifts.</div>
     </div>
     <div class="res-table-wrap" style="margin-bottom:16px;">
       <div class="admin-row head" style="grid-template-columns:${SHIFT_ROW_COLS};"><div>Name</div><div>Start</div><div>End</div><div>Break</div><div>Days Worked</div><div>Total Hrs</div><div>Status</div><div></div></div>
@@ -3956,7 +3956,7 @@ async function generateNextPayPeriod(){
    (the payroll calendar, formerly its own Admin screen). Same
    tab-bar delegation pattern as Timesheets/Exceptions.
    ============================================================ */
-let employeesActiveTab = "employees"; // a key from EMPLOYEES_TABS
+let employeesActiveTab = "time-entry"; // a key from EMPLOYEES_TABS (the "Time & Attendance" page)
 
 // Filters set on a Tab shouldn't linger once you leave it — each Tab
 // comes back to its own sensible default (often just "", which the
@@ -3984,7 +3984,6 @@ function resetEmployeesTabFilters(tabKey){
 }
 
 const EMPLOYEES_TABS = [
-  { key: "employees", label: "Employees", render: () => renderEmployeesTab() },
   { key: "time-entry", label: "Time Entry", render: () => renderEmployeeTimeEntryTab() },
   { key: "timesheet-upload", label: "Upload Timesheets", render: () => renderTimesheetUploadTab() },
   { key: "daily-report", label: "Daily Report", render: () => renderDailyReportTab() },
@@ -4061,14 +4060,17 @@ function payrollSelBarHtml(){
 // Employees page. They draw into #empTabContent like every Employees Tab,
 // so only one of the two pages holds that element at a time — each page
 // empties the other when it opens.
+// Setup (sidebar, first under People & Pay): the Employee records and
+// everything configured before time is kept or pay is run.
 const SETTINGS_TABS = [
+  { key: "employees", label: "Employees", render: () => renderEmployeesTab() },
   { key: "shifts", label: "Shifts", render: () => renderShiftsTab() },
   { key: "locations", label: "Locations", render: () => renderLocationsTab() },
   { key: "calendar", label: "Calendar", render: () => renderEmployeeCalendarTab() },
   { key: "pay-groups", label: "Pay Groups", render: () => renderPayGroupsTab() },
   { key: "pay-codes", label: "Pay Codes", render: () => renderPayCodesTab() },
 ];
-let settingsActiveTab = "shifts";
+let settingsActiveTab = "employees";
 
 // The Employees, Payroll and Settings pages each hold #empTabContent
 // while open, so opening one empties the other two.
@@ -5384,7 +5386,7 @@ function renderTimesheetUploadBody(){
   const newEmpHtml = p.unknownEmployees.length ? `
     <div class="panel" style="margin-bottom:16px;border-left:3px solid var(--status-warning);">
       <h3><span>&#128100;</span>Employees not in CG Time (${p.unknownEmployees.length})</h3>
-      <div class="panel-sub">These Employee#s aren't on the Employees tab, so their days can't be imported yet. Tick <b>Add</b> to create them on Import (check the Name, Pay Group and T&amp;A Method first — Manual suits people whose time comes in on a timesheet), or add them on the Employees tab yourself and load the file again. Check the Employee# carefully — a typo here creates a duplicate person.</div>
+      <div class="panel-sub">These Employee#s aren't on Setup &rarr; Employees, so their days can't be imported yet. Tick <b>Add</b> to create them on Import (check the Name, Pay Group and T&amp;A Method first — Manual suits people whose time comes in on a timesheet), or add them on the Employees tab yourself and load the file again. Check the Employee# carefully — a typo here creates a duplicate person.</div>
       <div style="overflow-x:auto;">
         <table class="te-table tsu-table">
           <thead><tr><th>Add</th><th>Employee#</th><th>Name</th><th>Job#</th><th>Pay Group</th><th>T&amp;A Method</th><th>Days with times</th></tr></thead>
@@ -6403,7 +6405,7 @@ function renderEmployeePayrollBody(){
       <h3><span>&#128176;</span>${esc(periodLabel(period))}</h3>
       <div class="panel-sub">${esc(fmtDateDMY(period.fields.PPEStart))} to ${esc(fmtDateDMY(period.fields.PPEEnd))} &middot; each Pay Group's timesheets are approved by its own approvers (Pay Groups tab), then the Payroll CSV can be downloaded and the Pay Period closed. Click a Pay Group to work on it.</div>
       ${setupMissing ? `<div class="lock-banner" style="background:color-mix(in srgb, var(--status-warning) 14%, transparent);color:var(--status-warning);">Payroll approval isn't set up yet — the CG_PayrollApprovals list doesn't exist on the CG_Time site. Run <b>setup/Setup-PayrollApprovals.ps1</b> once (see the pull request); until then the Payroll CSV can't be downloaded.</div>` : ""}
-      ${noPg.length ? `<div class="pay-note warn" style="margin-top:8px;">&#9888; ${noPg.length} active Employee${noPg.length===1?" has":"s have"} no Pay Group and ${noPg.length===1?"isn't":"aren't"} in any Payroll CSV: ${esc(noPg.map(e => e.fields.Title || e.fields.EmployeeNumber).join(", "))}. Set it on the Employees tab.</div>` : ""}
+      ${noPg.length ? `<div class="pay-note warn" style="margin-top:8px;">&#9888; ${noPg.length} active Employee${noPg.length===1?" has":"s have"} no Pay Group and ${noPg.length===1?"isn't":"aren't"} in any Payroll CSV: ${esc(noPg.map(e => e.fields.Title || e.fields.EmployeeNumber).join(", "))}. Set it on Setup &rarr; Employees.</div>` : ""}
       <table style="margin-top:12px;">
         <thead><tr><th>Pay Group</th><th>Employees</th><th>Hours to Pay</th><th>Status</th><th></th></tr></thead>
         <tbody>${overviewRows || '<tr><td colspan="5">No Pay Groups on file — add one on the Pay Groups tab.</td></tr>'}</tbody>

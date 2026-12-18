@@ -17,7 +17,7 @@
      Entries       this pay's one-offs, leave taken, hours from an
                    earlier pay (Allowance with code SAL and Hours)
      aPay Results  what aPay paid, for Payroll -> Results to compare
-     Timesheet     (not read here: Employees -> Upload Timesheets reads it)
+     Timesheet     (not read here: Time & Attendance -> Upload Timesheets reads it)
    Columns are matched by header text, in any order. A blank cell never
    clears what is already on file.
 
@@ -223,7 +223,7 @@
     const rowProblem = (sheet, r, msg) => out.problems.push(`${sheet} row ${r.row} (${r.employeeNumber || "no Employee#"}): ${msg}`);
     const codeProblem = (code, okTypes) => {
       const c = codes[up(code)];
-      if (!c) return `pay code ${up(code)} isn't on Settings -> Pay Codes`;
+      if (!c) return `pay code ${up(code)} isn't on Setup -> Pay Codes`;
       if (!c.active) return `pay code ${c.code} is inactive`;
       if (okTypes && !okTypes.includes(c.type)) return `${c.code} is a ${c.type} code`;
       return "";
@@ -246,7 +246,7 @@
         if (r.attendanceMethod && r.attendanceMethod !== "Biometric") f.AttendanceMethod = r.attendanceMethod;
         out.employees.push({ employeeNumber: r.employeeNumber, fields: f });
       } else if (r.paidBy && (e.fields.PaidBy === "Salary" ? "Salary" : "Hours") !== r.paidBy) {
-        out.warnings.push(`${r.employeeNumber} is Paid By ${e.fields.PaidBy === "Salary" ? "Salary" : "Hours"} on CG Time but ${r.paidBy} in the file - change it on Employees if the file is right.`);
+        out.warnings.push(`${r.employeeNumber} is Paid By ${e.fields.PaidBy === "Salary" ? "Salary" : "Hours"} on CG Time but ${r.paidBy} in the file - change it on Setup -> Employees if the file is right.`);
       }
       const fields = { Title: r.employeeNumber };
       for (const k of PAY_FIELDS) if (r[k] !== "" && r[k] != null) fields[k] = r[k];
@@ -305,7 +305,7 @@
       }
       out.loans.push({ action: "create", fields, employeeNumber: r.employeeNumber, code: c.code, balanceKnown });
       if (!balanceKnown) out.warnings.push(`${r.employeeNumber} ${c.code} loan: no balance owing in the file - it goes in as one repayment (K${fields.Repayment}) so this pay is right; put in the real balance on Employee Pay before the next pay.`);
-      if (c.kind !== "Loan") out.warnings.push(`${r.employeeNumber} ${c.code}: ${c.code} isn't a Loan code on Settings -> Pay Codes, but it goes on Loans because it has a balance.`);
+      if (c.kind !== "Loan") out.warnings.push(`${r.employeeNumber} ${c.code}: ${c.code} isn't a Loan code on Setup -> Pay Codes, but it goes on Loans because it has a balance.`);
     }
 
     // Opening leave balances.
@@ -324,7 +324,7 @@
       if (r.problems.length) { rowProblem("Entries", r, r.problems.join("; ")); continue; }
       if (!known(r.employeeNumber)) { rowProblem("Entries", r, `isn't a ${pg} Employee on CG Time or in the Employees sheet`); continue; }
       const period = (ctx.periods || []).find(p => String(p.fields.PPEEnd || "").slice(0, 10) === r.ppeEnd);
-      if (!period) { rowProblem("Entries", r, `no CG Time Pay Period ends on ${r.ppeEnd} (Employees -> Calendar)`); continue; }
+      if (!period) { rowProblem("Entries", r, `no CG Time Pay Period ends on ${r.ppeEnd} (Setup -> Calendar)`); continue; }
       const code = up(r.Code);
       if (r.EntryType === "Leave") {
         if (!leaveCodes.includes(code)) { rowProblem("Entries", r, `${code} isn't a leave code (${leaveCodes.join(", ")})`); continue; }

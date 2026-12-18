@@ -14,7 +14,7 @@
 #       so that only these can open them:
 #         - the CG Time Payroll Admins group (Full Control)
 #         - the Pay Group's Pay Master and Approvers (Contribute),
-#           as entered on CG Time -> Settings -> Pay Groups.
+#           as entered on CG Time -> Setup -> Pay Groups.
 #
 #  RUN IT AGAIN whenever you add a Pay Group or change a Pay Master or
 #  approver: it creates anything missing and resets each Pay Group's
@@ -65,7 +65,7 @@ Connect-PnPOnline -Url $SiteUrl -Interactive -ClientId $ClientId
 
 # ---- 1. CG_PayCodes -------------------------------------------------
 Write-Host ""; Write-Host "1. Pay codes" -ForegroundColor Cyan
-Ensure-List "CG_PayCodes" "CG Time pay codes (Title = code, e.g. SAL, HSE, SLOAN). Edited on CG Time -> Settings -> Pay Codes."
+Ensure-List "CG_PayCodes" "CG Time pay codes (Title = code, e.g. SAL, HSE, SLOAN). Edited on CG Time -> Setup -> Pay Codes."
 Ensure-Fields "CG_PayCodes" ([ordered]@{
     Description   = Txt "Description"
     CodeType      = Pick "CodeType" @("Salary","Allowance","Deduction","Benefit","Tax") "Deduction"

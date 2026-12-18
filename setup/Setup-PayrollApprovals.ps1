@@ -73,4 +73,4 @@ Set-PnPView -List $L -Identity $view.Id -Fields "Title","PayGroup","Status","App
 Ok "$L default view"
 
 Write-Host ""
-Write-Host "ALL DONE. Next: in CG Time -> Employees -> Pay Groups, enter each Pay Group's payroll approvers." -ForegroundColor Green
+Write-Host "ALL DONE. Next: in CG Time -> Setup -> Pay Groups, enter each Pay Group's payroll approvers." -ForegroundColor Green

@@ -304,7 +304,7 @@
       if (!row.employee && !willCreate.has(row.employeeNumber)) {
         row.errors.push("Not in CG Time - tick Add for this Employee above to import their days.");
       } else if (row.employee && row.employee.fields.IsActive === false) {
-        row.errors.push("This Employee is inactive in CG Time - reactivate them on the Employees tab first.");
+        row.errors.push("This Employee is inactive in CG Time - reactivate them on Setup -> Employees first.");
       }
       if (!row.period) row.errors.push("No Pay Period covers this date - add it on the Calendar tab first.");
       else if (ctx.isLocked && ctx.isLocked(row)) {
