@@ -3994,8 +3994,57 @@ const PAYROLL_TABS = [
   { key: "results", label: "Results", render: () => renderPayrollResultsTab() },
   { key: "bank-file", label: "Bank File", render: () => renderPayrollBankFileTab() },
   { key: "payslips", label: "Payslips", render: () => renderPayrollComingSoonTab("payslips") },
+  { key: "gl-file", label: "GL File", render: () => renderPayrollComingSoonTab("gl-file") },
 ];
 let payrollActiveTab = "hours";
+
+// Every Payroll Tab works on one Pay Group and one Pay Period, chosen once
+// at the top of the Payroll page and kept while moving between Tabs (and
+// remembered in this browser for next time).
+const PAYROLL_SEL_KEY = "cgTime.payrollSel";
+let payrollSel = (() => {
+  try{ const v = JSON.parse(localStorage.getItem(PAYROLL_SEL_KEY) || "{}"); return { payGroup: v.payGroup || "", periodKey: v.periodKey || "" }; }
+  catch(e){ return { payGroup: "", periodKey: "" }; }
+})();
+function setPayrollSel(changes){
+  Object.assign(payrollSel, changes);
+  try{ localStorage.setItem(PAYROLL_SEL_KEY, JSON.stringify(payrollSel)); }catch(e){}
+}
+// Fills in a sensible choice when nothing (or something no longer there) is
+// selected, then hands the choice to each Tab's own filters.
+// Pay Groups on CG_PayGroups, plus any an active Employee is in (so the
+// Hours tab still works for a group that hasn't been set up there yet).
+function payrollSelGroups(){
+  const set = new Set(activePayGroupCodes());
+  allEmployees.forEach(e => { const g = String(e.fields.PayGroup || "").trim().toUpperCase(); if(g && e.fields.IsActive !== false) set.add(g); });
+  return [...set].sort();
+}
+function syncPayrollSel(){
+  const pgs = payrollSelGroups();
+  const periods = periodsNewestFirst();
+  const fix = {};
+  if(!payrollSel.payGroup || !pgs.includes(payrollSel.payGroup)) fix.payGroup = pgs[0] || "";
+  if(!payrollSel.periodKey || !findPeriodByKey(payrollSel.periodKey)) fix.periodKey = periods.length ? defaultPeriodKey(periods) : "";
+  if(Object.keys(fix).length) setPayrollSel(fix);
+  const pg = payrollSel.payGroup, pk = payrollSel.periodKey;
+  if(epFilters.payGroup !== pg) epFilters = { payGroup: pg, employeeNumber: "" };
+  if(resFilters.payGroup !== pg || resFilters.periodKey !== pk) resFilters = { payGroup: pg, periodKey: pk, open: "" };
+  entFilters.payGroup = pg; entFilters.periodKey = pk;
+  bfFilters.payGroup = pg; bfFilters.periodKey = pk;
+  payFilters.payGroup = pg; payFilters.periodKey = pk;
+}
+function payrollSelBarHtml(){
+  const pgs = payrollSelGroups();
+  const periods = periodsNewestFirst();
+  const g = payGroupItem(payrollSel.payGroup);
+  const label = g && g.fields.Label ? ` &middot; ${esc(g.fields.Label)}` : "";
+  return `
+    <div class="filter-bar payroll-sel">
+      <div class="filter-field"><label>Pay Group</label><select id="paySelPg">${pgs.map(c => `<option value="${esc(c)}" ${c === payrollSel.payGroup ? "selected" : ""}>${esc(c)}</option>`).join("") || "<option value=''>No Pay Groups</option>"}</select></div>
+      <div class="filter-field"><label>Pay Period</label><select id="paySelPeriod">${periodOptionsHtml(periods) || "<option value=''>No Pay Periods</option>"}</select></div>
+      <div class="pay-note" style="align-self:flex-end;padding-bottom:8px;">${esc(payrollSel.payGroup)}${label} &middot; used on every Payroll tab</div>
+    </div>`;
+}
 
 // Settings (sidebar, under Employee Time): the set-up Tabs moved off the
 // Employees page. They draw into #empTabContent like every Employees Tab,
@@ -4054,7 +4103,9 @@ function renderHubsResourcesView(){
 function renderPayrollHub(){
   clearOtherTabPages("view-payroll");
   const container = document.getElementById("view-payroll");
+  syncPayrollSel();
   container.innerHTML = `
+    ${payrollSelBarHtml()}
     <div class="subtabs">
       ${PAYROLL_TABS.map(t => `<button class="subtab ${payrollActiveTab===t.key?'active':''}" data-pay-tab="${t.key}">${esc(t.label)}</button>`).join("")}
     </div>
@@ -4068,12 +4119,17 @@ function renderPayrollHub(){
       renderPayrollHub();
     });
   });
+  const perSel = document.getElementById("paySelPeriod");
+  if(perSel) perSel.value = payrollSel.periodKey;
+  document.getElementById("paySelPg").addEventListener("change", e => { setPayrollSel({ payGroup: e.target.value }); renderPayrollHub(); });
+  if(perSel) perSel.addEventListener("change", e => { setPayrollSel({ periodKey: e.target.value }); renderPayrollHub(); });
   const active = PAYROLL_TABS.find(t => t.key === payrollActiveTab) || PAYROLL_TABS.find(t => t.key === "hours");
   active.render();
 }
 
 // What each Payroll Tab still being built will do.
 const PAYROLL_COMING_SOON = {
+  "gl-file": { icon: "&#128210;", title: "GL File", text: "The pay run's journal for the accounts: gross pay, tax, super and each deduction posted to its general ledger account, as a file to import into the accounting system." },
   "payslips": { icon: "&#9993;", title: "Payslips", text: "Each Employee's payslip as a password-protected PDF, emailed from the payslips mailbox once the pay is approved. The Pay Period is closed after they've gone out." },
 };
 function renderPayrollComingSoonTab(key){
@@ -6213,12 +6269,6 @@ function renderEmployeePayrollTab(){
 
   container.innerHTML = `
     <div class="filter-bar">
-      <div class="filter-field"><label>Pay Period</label>
-        <select id="payPeriod"><option value="">Select…</option>${periodOptions}</select>
-      </div>
-      <div class="filter-field"><label>Pay Group</label>
-        <select id="payGroupSel"></select>
-      </div>
       <div class="filter-field"><label>Batch # (for export)</label><input type="text" id="payBatch" placeholder="e.g. TS121025"></div>
       <button class="print-btn" id="payReportBtn">Open printable summary</button>
       <button class="print-btn" id="payCsvBtn">Download Payroll CSV</button>
@@ -6229,9 +6279,6 @@ function renderEmployeePayrollTab(){
     document.getElementById("payBody").innerHTML = `<div class="panel"><div style="font-size:12px;color:var(--ink-muted);">No Pay Periods on file yet — add one from the Calendar tab first.</div></div>`;
     return;
   }
-  document.getElementById("payPeriod").value = payFilters.periodKey;
-  document.getElementById("payPeriod").addEventListener("change", e => { payFilters.periodKey = e.target.value; renderEmployeePayrollBody(); });
-  document.getElementById("payGroupSel").addEventListener("change", e => { payFilters.payGroup = e.target.value; renderEmployeePayrollBody(); });
   document.getElementById("payReportBtn").addEventListener("click", () => {
     const period = findPeriodByKey(payFilters.periodKey);
     if(!period || !payFilters.payGroup) return;
@@ -6257,7 +6304,6 @@ function renderEmployeePayrollBody(){
   }
 
   const codes = payrollPayGroupCodes(period);
-  if(!codes.includes(payFilters.payGroup)) payFilters.payGroup = codes[0] || "";
   if(pgSel){
     pgSel.innerHTML = codes.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join("") || `<option value="">No Pay Groups</option>`;
     pgSel.value = payFilters.payGroup;
@@ -6298,12 +6344,13 @@ function renderEmployeePayrollBody(){
         <tbody>${overviewRows || '<tr><td colspan="5">No Pay Groups on file — add one on the Pay Groups tab.</td></tr>'}</tbody>
       </table>
     </div>
-    ${sel ? payrollGroupPanelHtml(period, sel, setupMissing) : ""}
+    ${sel ? payrollGroupPanelHtml(period, sel, setupMissing) : `<div class="panel"><div class="pay-note">${esc(payFilters.payGroup || "No Pay Group")} has no active Employees with hours in this Pay Period.</div></div>`}
   `;
 
+  // Clicking a Pay Group in the overview chooses it for every Payroll tab.
   body.querySelectorAll(".pay-pg-row[data-pg]").forEach(tr => tr.addEventListener("click", () => {
-    payFilters.payGroup = tr.getAttribute("data-pg");
-    renderEmployeePayrollBody();
+    setPayrollSel({ payGroup: tr.getAttribute("data-pg") });
+    renderPayrollHub();
   }));
   const on = (id, fn) => { const el = document.getElementById(id); if(el) el.addEventListener("click", fn); };
   on("payApproveBtn", () => approvePayGroup(period, sel.code));

@@ -224,13 +224,11 @@ async function renderEmployeePayTab(){
   if(!epFilters.payGroup || !pgs.includes(epFilters.payGroup)) epFilters.payGroup = pgs[0] || "";
   container.innerHTML = `
     <div class="filter-bar">
-      <div class="filter-field"><label>Pay Group</label><select id="epPg">${pgs.map(c => `<option ${c===epFilters.payGroup?"selected":""}>${esc(c)}</option>`).join("") || "<option value=''>No Pay Groups</option>"}</select></div>
       <button class="print-btn" id="epReload">Reload</button>
       <button class="print-btn" id="epImportOpen">Import from Excel</button>
     </div>
     <div id="epImport"></div>
     <div id="epBody"><div class="panel"><div class="pay-note">Loading&hellip;</div></div></div>`;
-  document.getElementById("epPg").addEventListener("change", e => { epFilters = { payGroup: e.target.value, employeeNumber: "" }; renderEmployeePayTab(); });
   document.getElementById("epReload").addEventListener("click", async () => { await loadPayCodes(true); await loadPayGroupPayData(epFilters.payGroup, true); renderEmployeePayBody(); });
   document.getElementById("epImportOpen").addEventListener("click", () => { payImport = { pg: epFilters.payGroup }; renderPayImport(); });
   if(!epFilters.payGroup) { document.getElementById("epBody").innerHTML = ""; return; }
@@ -656,8 +654,6 @@ async function renderPayrollResultsTab(){
   if(!resFilters.payGroup || !pgs.includes(resFilters.payGroup)) resFilters.payGroup = pgs[0] || "";
   container.innerHTML = `
     <div class="filter-bar">
-      <div class="filter-field"><label>Pay Period</label><select id="resPeriod">${periodOptionsHtml(periods)}</select></div>
-      <div class="filter-field"><label>Pay Group</label><select id="resPg">${pgs.map(c => `<option ${c===resFilters.payGroup?"selected":""}>${esc(c)}</option>`).join("")}</select></div>
       <button class="print-btn" id="resReload">Recalculate</button>
       <button class="print-btn" id="resCsv">Download (Excel CSV)</button>
       <input type="file" id="resCmpFile" accept=".xlsx,.xls" style="display:none;">
@@ -665,9 +661,6 @@ async function renderPayrollResultsTab(){
       ${resCompare ? '<button class="print-btn" id="resCmpClear">Stop comparing</button>' : ""}
     </div>
     <div id="resBody"><div class="panel"><div class="pay-note">Calculating&hellip;</div></div></div>`;
-  document.getElementById("resPeriod").value = resFilters.periodKey;
-  document.getElementById("resPeriod").addEventListener("change", e => { resFilters.periodKey = e.target.value; resFilters.open = ""; renderPayrollResultsBody(); });
-  document.getElementById("resPg").addEventListener("change", async e => { resFilters.payGroup = e.target.value; resFilters.open = ""; await loadPayGroupPayData(resFilters.payGroup); renderPayrollResultsBody(); });
   document.getElementById("resReload").addEventListener("click", async () => { await loadPayCodes(true); await loadPayGroupPayData(resFilters.payGroup, true); renderPayrollResultsBody(); });
   document.getElementById("resCsv").addEventListener("click", downloadResultsCsv);
   document.getElementById("resCmp").addEventListener("click", () => document.getElementById("resCmpFile").click());
@@ -863,14 +856,9 @@ async function renderPayrollEntriesTab(){
   if(!entFilters.payGroup || !pgs.includes(entFilters.payGroup)) entFilters.payGroup = pgs[0] || "";
   container.innerHTML = `
     <div class="filter-bar">
-      <div class="filter-field"><label>Pay Period</label><select id="entPeriod">${periodOptionsHtml(periods)}</select></div>
-      <div class="filter-field"><label>Pay Group</label><select id="entPg">${pgs.map(c => `<option ${c===entFilters.payGroup?"selected":""}>${esc(c)}</option>`).join("")}</select></div>
       <button class="print-btn" id="entReload">Reload</button>
     </div>
     <div id="entBody"><div class="panel"><div class="pay-note">Loading&hellip;</div></div></div>`;
-  document.getElementById("entPeriod").value = entFilters.periodKey;
-  document.getElementById("entPeriod").addEventListener("change", e => { entFilters.periodKey = e.target.value; renderPayrollEntriesBody(); });
-  document.getElementById("entPg").addEventListener("change", async e => { entFilters.payGroup = e.target.value; await loadPayGroupPayData(entFilters.payGroup); renderPayrollEntriesBody(); });
   document.getElementById("entReload").addEventListener("click", async () => { await loadPayCodes(true); await loadPayGroupPayData(entFilters.payGroup, true); renderPayrollEntriesBody(); });
   await Promise.all([loadPayCodes(), loadPayGroupPayData(entFilters.payGroup)]);
   renderPayrollEntriesBody();
@@ -1095,14 +1083,9 @@ async function renderPayrollBankFileTab(){
   if(!bfFilters.payGroup || !pgs.includes(bfFilters.payGroup)) bfFilters.payGroup = pgs[0] || "";
   container.innerHTML = `
     <div class="filter-bar">
-      <div class="filter-field"><label>Pay Period</label><select id="bfPeriod">${periodOptionsHtml(periods)}</select></div>
-      <div class="filter-field"><label>Pay Group</label><select id="bfPg">${pgs.map(c => `<option ${c===bfFilters.payGroup?"selected":""}>${esc(c)}</option>`).join("")}</select></div>
       <button class="print-btn" id="bfReload">Recalculate</button>
     </div>
     <div id="bfBody"><div class="panel"><div class="pay-note">Calculating&hellip;</div></div></div>`;
-  document.getElementById("bfPeriod").value = bfFilters.periodKey;
-  document.getElementById("bfPeriod").addEventListener("change", e => { bfFilters.periodKey = e.target.value; renderPayrollBankFileBody(); });
-  document.getElementById("bfPg").addEventListener("change", async e => { bfFilters.payGroup = e.target.value; await loadPayGroupPayData(bfFilters.payGroup); renderPayrollBankFileBody(); });
   document.getElementById("bfReload").addEventListener("click", async () => { await loadPayCodes(true); await loadPayGroupPayData(bfFilters.payGroup, true); renderPayrollBankFileBody(); });
   await Promise.all([loadPayCodes(), loadPayGroupPayData(bfFilters.payGroup)]);
   renderPayrollBankFileBody();
