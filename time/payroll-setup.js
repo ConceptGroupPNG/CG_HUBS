@@ -54,7 +54,7 @@
 
   // The codes in use on aPay (Nov 2026) and in the payroll team's
   // Self Validation workbook. Seeded once by Setup-Payroll.ps1; edited on
-  // Settings -> Pay Codes after that.
+  // Setup -> Pay Codes after that.
   const DEFAULT_CODES = [
     { code: "SAL",   description: "Base Salary",                         type: "Salary" },
     { code: "REC",   description: "Recreation Leave",                    type: "Salary" },
@@ -255,8 +255,8 @@
     const addByCode = (codeText, amount, oneOff) => {
       const c = byCode[up(codeText)];
       const tag = oneOff ? " (this pay)" : "";
-      if (!c) { problems.push(`Pay code ${codeText || "(blank)"} isn't on Settings -> Pay Codes.`); return; }
-      if (!c.active) { notes.push(`${c.code} is inactive on Settings -> Pay Codes, so it was left out.`); return; }
+      if (!c) { problems.push(`Pay code ${codeText || "(blank)"} isn't on Setup -> Pay Codes.`); return; }
+      if (!c.active) { notes.push(`${c.code} is inactive on Setup -> Pay Codes, so it was left out.`); return; }
       if (c.type === "Allowance") e.allowances.push({ code: c.code, label: c.description + tag, amount, taxable: c.taxable, cash: c.cash, superable: c.superable });
       else if (c.type === "Deduction" && c.kind === "Sacrifice") e.sacrifices.push({ code: c.code, amount });
       else if (c.type === "Deduction" && c.kind === "Loan" && !oneOff) notes.push(`${c.code} is a loan code: enter it on Loans, not as a recurring deduction.`);
