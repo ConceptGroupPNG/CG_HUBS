@@ -17,6 +17,7 @@
 <script src="payroll-setup.js"></script>
 <script src="bank-file.js"></script>
 <script src="pay-import.js"></script>
+<script src="disbursements.js"></script>
 <script>
   // Phone view (Nov 2026): on a phone CG Time shows just the two Dashboard
   // tabs, in a one-column layout. Set here, before the page is drawn.
@@ -654,6 +655,15 @@
   table.loc-assign-table th{max-width:120px;overflow:hidden;text-overflow:ellipsis;}
   table.loc-assign-table td.loc-assign-cell{padding:4px 5px;}
   table.loc-assign-table td.loc-assign-cell input[type="checkbox"]{width:15px;height:15px;cursor:pointer;}
+
+/* Payroll -> Results: each Employee's breakdown */
+.pay-bd{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:14px 22px;padding:8px 4px;}
+.pay-bd-sec{min-width:0;}
+.pay-bd-h{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--ink-muted);margin:0 0 4px;border-bottom:1px solid rgba(0,0,0,.12);padding-bottom:3px;}
+.pay-bd table{width:100%;font-size:12px;}
+.pay-bd table td,.pay-bd table th{padding:3px 6px;}
+.pay-bd-kv td:first-child{color:var(--ink-muted);width:48%;}
+.pay-bd-t th{font-size:10px;}
 </style>
 </head>
 <body>
@@ -3993,6 +4003,7 @@ const PAYROLL_TABS = [
   { key: "hours", label: "Hours", render: () => renderEmployeePayrollTab() },
   { key: "results", label: "Results", render: () => renderPayrollResultsTab() },
   { key: "bank-file", label: "Bank File", render: () => renderPayrollBankFileTab() },
+  { key: "disbursements", label: "Disbursements", render: () => renderPayrollDisbursementsTab() },
   { key: "payslips", label: "Payslips", render: () => renderPayrollComingSoonTab("payslips") },
   { key: "gl-file", label: "GL File", render: () => renderPayrollComingSoonTab("gl-file") },
 ];
@@ -4028,7 +4039,7 @@ function syncPayrollSel(){
   if(Object.keys(fix).length) setPayrollSel(fix);
   const pg = payrollSel.payGroup, pk = payrollSel.periodKey;
   if(epFilters.payGroup !== pg) epFilters = { payGroup: pg, employeeNumber: "" };
-  if(resFilters.payGroup !== pg || resFilters.periodKey !== pk) resFilters = { payGroup: pg, periodKey: pk, open: "" };
+  if(resFilters.payGroup !== pg || resFilters.periodKey !== pk){ resFilters = { payGroup: pg, periodKey: pk, open: "" }; resOpen = new Set(); }
   entFilters.payGroup = pg; entFilters.periodKey = pk;
   bfFilters.payGroup = pg; bfFilters.periodKey = pk;
   payFilters.payGroup = pg; payFilters.periodKey = pk;
@@ -6190,9 +6201,11 @@ function payrollSummaryForPeriod(key, payGroup){
       // No Shift saved on the day (biometric days never have one) -> the
       // Employee's Default Shift, same as the Daily Report and Attendance.
       const shift = findShiftByName(f.ShiftName || emp.fields.DefaultShift);
-      const { hoursToPay } = computeHoursForDay(emp, f.TimeIn, f.TimeOut, f.BreakStart, f.BreakEnd, f.BreakMinutesOverride, shift);
+      const { hoursToPay, totalHours, breakHours } = computeHoursForDay(emp, f.TimeIn, f.TimeOut, f.BreakStart, f.BreakEnd, f.BreakMinutesOverride, shift);
       hours += hoursToPay;
-      if(hoursToPay > 0) days.push({ date: (f.WorkDate||"").slice(0,10), hours: hoursToPay });
+      // timeIn/timeOut/totalHours/breakHours are for showing the day (Payroll ->
+      // Results); the approval fingerprint only reads date and hours.
+      if(hoursToPay > 0) days.push({ date: (f.WorkDate||"").slice(0,10), hours: hoursToPay, timeIn: f.TimeIn || "", timeOut: f.TimeOut || "", totalHours, breakHours });
     });
     return { employee: emp, hours, days };
   });

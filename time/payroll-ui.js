@@ -643,6 +643,8 @@ async function runPayImport(){
    PAYROLL -> RESULTS (preview: calculated live, nothing saved yet)
    ===================================================================== */
 let resFilters = { periodKey: "", payGroup: "", open: "" };
+// Employees whose breakdown is open on Results ("*" = all of them).
+let resOpen = new Set();
 // The aPay figures loaded for "Compare with aPay" (parallel run): { fileName, apay rows }.
 let resCompare = null;
 
@@ -705,7 +707,15 @@ function payrollResultsFor(period, pg){
       if(paidBy === "Hours" && !(t.hours > 0) && !(r.leave || []).length) flags.push("No hours this period");
       if(r.overtime && r.overtime.unpaid > 0) flags.push(`${r.overtime.unpaid.toFixed(2)} h overtime not approved (not paid)`);
     }
-    return Object.assign(r, { emp, pay, paidBy, hours: t.hours, flags });
+    // What the calculation used, kept for the Results breakdown.
+    const entries = entriesFor(d, num, periodKey(period));
+    const hpd = employeeHoursPerDay(emp);
+    const leaveBal = ["REC", "SLFP", "LSL", "TOIL"].map(code => {
+      const op = byEmpNo(d.leave, num).find(x => x.fields.LeaveType === code) || null;
+      return PayrollSetup.leaveBalance(code, pay, op, byEmpNo(d.entries, num), ctxBase.periodEnd, hpd);
+    }).filter(b => b && b.known && (b.opening || b.accrued || b.taken || b.type !== "TOIL"));
+    return Object.assign(r, { emp, pay, paidBy, hours: t.hours, days: t.days, entries, items: byEmpNo(d.items, num), leaveBal,
+      hoursPerDay: hpd, workDays: employeeWorkDays(emp), holidays: ctxBase.holidays, overtimePolicy: ctxBase.overtimePolicy, flags });
   });
   return { rows, totals: PayrollSetup.totals(rows) };
 }
@@ -735,18 +745,18 @@ function renderPayrollResultsBody(){
   };
   const rowsHtml = res.rows.map(r => {
     const num = r.emp.fields.EmployeeNumber, x = r.result;
-    const open = resFilters.open === num;
+    const open = resOpen.has("*") || resOpen.has(num);
     const warn = r.problems.length ? r.problems : (x.warnings || []).concat(r.flags);
     const main = x ? `
-      <td class="hrs">${r.paidBy === "Salary" ? "Salary" : r.hours.toFixed(2)}</td><td class="hrs">${fmtK(x.gross)}</td><td class="hrs">${fmtK(x.tax)}</td>
-      <td class="hrs">${fmtK(x.superEmployee + x.superExtra)}</td><td class="hrs">${fmtK(x.otherDeductions + x.sacrifice)}</td><td class="hrs"><b>${fmtK(x.net)}</b></td>`
-      : `<td colspan="6" style="color:var(--status-warning);">${esc(r.problems.join(" "))}</td>`;
+      <td class="hrs">${r.paidBy === "Salary" ? "Salary" : r.hours.toFixed(2)}</td><td class="hrs">${r.paidBy === "Salary" ? "" : fmtK(x.hourlyRate)}</td><td class="hrs">${fmtK(x.gross)}</td><td class="hrs">${fmtK(x.taxable)}</td><td class="hrs">${fmtK(x.tax)}</td>
+      <td class="hrs">${fmtK(x.superEmployee + x.superExtra)}</td><td class="hrs">${fmtK(x.superEmployer)}</td><td class="hrs">${fmtK(x.otherDeductions + x.sacrifice)}</td><td class="hrs"><b>${fmtK(x.net)}</b></td>`
+      : `<td colspan="9" style="color:var(--status-warning);">${esc(r.problems.join(" "))}</td>`;
     return `
       <tr class="payres-row" data-emp="${esc(num)}" style="cursor:pointer;">
-        <td>${esc(num)}</td><td>${esc(r.emp.fields.Title||"")}</td>${main}
+        <td><span style="display:inline-block;width:12px;color:var(--ink-muted);">${open ? "&#9662;" : "&#9656;"}</span>${esc(num)}</td><td>${esc(r.emp.fields.Title||"")}</td>${main}
         ${cmpCells(num)}<td style="font-size:11px;color:var(--status-warning);">${x && warn.length ? "&#9888; " + esc(warn.join(" · ")) : ""}</td>
       </tr>
-      ${open && x ? `<tr><td colspan="${cmp ? 11 : 9}" style="background:var(--surface-sunken, rgba(0,0,0,.03));">${resultBreakdownHtml(r)}</td></tr>` : ""}`;
+      ${open && x ? `<tr><td colspan="${cmp ? 14 : 12}" style="background:var(--surface-sunken, rgba(0,0,0,.03));">${resultBreakdownHtml(r, cmpBy[String(num).toUpperCase()])}</td></tr>` : ""}`;
   }).join("");
   body.innerHTML = `
     <div class="panel" style="margin-bottom:16px;">
@@ -765,17 +775,45 @@ function renderPayrollResultsBody(){
     </div>
     ${cmp ? compareSummaryHtml(cmp) : ""}
     <div class="panel">
+      <div class="filter-bar" style="margin:0 0 8px 0;padding:0;box-shadow:none;background:none;">
+        <button class="print-btn" id="resExpand">${resOpen.has("*") ? "Collapse all" : "Show every breakdown"}</button>
+        <button class="print-btn" id="resPrint">Print breakdowns</button>
+        <span class="pay-note">Click a row for everything used to work out that Employee's pay: days and hours, each earning, the tax workings, super, deductions and loans, leave and where the nett goes.</span>
+      </div>
       <table>
-        <thead><tr><th>Employee #</th><th>Name</th><th>Hours</th><th>Gross</th><th>Tax</th><th>Super</th><th>Deductions</th><th>Nett</th>${cmp ? "<th>aPay nett</th><th>vs aPay</th>" : ""}<th>Check</th></tr></thead>
-        <tbody>${rowsHtml || `<tr><td colspan="${cmp ? 11 : 9}">No active Employees in this Pay Group.</td></tr>`}</tbody>
-        <tfoot><tr style="font-weight:700;"><td colspan="3">Total</td><td class="hrs">${fmtK(t.gross)}</td><td class="hrs">${fmtK(t.tax)}</td><td class="hrs">${fmtK(t.superEmployee + t.superExtra)}</td><td class="hrs">${fmtK(t.deductions + t.sacrifice)}</td><td class="hrs">${fmtK(t.net)}</td>${cmp ? `<td class="hrs">${fmtK(cmp.totals.net.apay)}</td><td class="hrs">${fmtK(cmp.totals.net.cg - cmp.totals.net.apay)}</td>` : ""}<td></td></tr></tfoot>
+        <thead><tr><th>Employee #</th><th>Name</th><th>Hours</th><th>Rate</th><th>Gross</th><th>Taxable</th><th>Tax</th><th>Super</th><th>Employer super</th><th>Deductions</th><th>Nett</th>${cmp ? "<th>aPay nett</th><th>vs aPay</th>" : ""}<th>Check</th></tr></thead>
+        <tbody>${rowsHtml || `<tr><td colspan="${cmp ? 14 : 12}">No active Employees in this Pay Group.</td></tr>`}</tbody>
+        <tfoot><tr style="font-weight:700;"><td colspan="2">Total</td><td class="hrs">${res.rows.filter(r => r.paidBy !== "Salary").reduce((s, r) => s + (r.hours || 0), 0).toFixed(2)}</td><td></td><td class="hrs">${fmtK(t.gross)}</td><td class="hrs">${fmtK(res.rows.reduce((s, r) => s + (r.result ? r.result.taxable : 0), 0))}</td><td class="hrs">${fmtK(t.tax)}</td><td class="hrs">${fmtK(t.superEmployee + t.superExtra)}</td><td class="hrs">${fmtK(t.superEmployer)}</td><td class="hrs">${fmtK(t.deductions + t.sacrifice)}</td><td class="hrs">${fmtK(t.net)}</td>${cmp ? `<td class="hrs">${fmtK(cmp.totals.net.apay)}</td><td class="hrs">${fmtK(cmp.totals.net.cg - cmp.totals.net.apay)}</td>` : ""}<td></td></tr></tfoot>
       </table>
     </div>`;
   body.querySelectorAll(".payres-row[data-emp]").forEach(tr => tr.addEventListener("click", () => {
     const num = tr.getAttribute("data-emp");
-    resFilters.open = resFilters.open === num ? "" : num;
+    if(resOpen.has("*")){ resOpen = new Set(res.rows.map(r => r.emp.fields.EmployeeNumber)); }
+    if(resOpen.has(num)) resOpen.delete(num); else resOpen.add(num);
     renderPayrollResultsBody();
   }));
+  document.getElementById("resExpand").addEventListener("click", () => { resOpen = resOpen.has("*") ? new Set() : new Set(["*"]); renderPayrollResultsBody(); });
+  document.getElementById("resPrint").addEventListener("click", () => openDocInNewTab(resultsBreakdownDocHtml(period, pg, res, cmpBy)));
+}
+
+// Every Employee's breakdown on one printable page, for checking on paper.
+function resultsBreakdownDocHtml(period, pg, res, cmpBy){
+  const t = res.totals;
+  const css = Array.from(document.querySelectorAll("style")).map(s => s.textContent).join("\n");
+  const people = res.rows.map(r => {
+    const x = r.result, num = r.emp.fields.EmployeeNumber;
+    return `<section class="pb"><h2>${esc(num)} &middot; ${esc(r.emp.fields.Title || "")}${x ? ` <span class="sum">Gross K${fmtK(x.gross)} &middot; Tax K${fmtK(x.tax)} &middot; Nett K${fmtK(x.net)}</span>` : ""}</h2>
+      ${x ? resultBreakdownHtml(r, cmpBy[String(num).toUpperCase()]) : `<div class="pay-note warn">${esc(r.problems.join(" "))}</div>`}</section>`;
+  }).join("");
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(pg)} ${esc(periodLabel(period))} - pay breakdowns</title>
+    <style>${css}
+      body{background:#fff!important;padding:18px;font-size:12px;} .pb{page-break-inside:avoid;border-top:2px solid #444;margin-top:14px;padding-top:6px;}
+      h1{font-size:18px;margin:0;} h2{font-size:14px;margin:4px 0;} .sum{font-weight:400;color:#555;font-size:12px;margin-left:10px;}
+      @media print{ .pb{page-break-before:always;} .pb:first-of-type{page-break-before:auto;} }
+    </style></head><body>
+    <h1>${esc(pg)} &middot; ${esc(periodLabel(period))} &middot; PPE ${esc(fmtDateDMY(period.fields.PPEEnd))} &mdash; pay breakdowns (preview)</h1>
+    <div class="pay-note">${res.rows.length} Employees &middot; Gross K${fmtK(t.gross)} &middot; Tax K${fmtK(t.tax)} &middot; Super K${fmtK(t.superEmployee + t.superExtra)} + employer K${fmtK(t.superEmployer)} &middot; Deductions K${fmtK(t.deductions + t.sacrifice)} &middot; Nett K${fmtK(t.net)} &middot; printed ${esc(fmtDateDMY(todayStr()))}</div>
+    ${people}</body></html>`;
 }
 
 // Parallel run: CG Time's figures beside what aPay paid.
@@ -795,30 +833,151 @@ function compareSummaryHtml(cmp){
     </div>`;
 }
 
-function resultBreakdownHtml(r){
-  const x = r.result;
-  const lines = x.lines.map(l => `<tr><td>${esc(l.code)}</td><td>${esc(l.label)}${l.cash === false ? " (not paid in cash)" : ""}${l.taxable === false ? " (not taxed)" : ""}</td><td class="hrs">${l.qty != null ? l.qty.toFixed(2) + " h" : ""}</td><td class="hrs">${l.rate != null ? fmtK(l.rate) : ""}</td><td class="hrs">${fmtK(l.amount)}</td></tr>`).join("");
-  const ded = [];
-  if(x.sacrifice) ded.push(["Salary sacrifice (before tax)", x.sacrifice]);
-  ded.push([`Tax${x.rebate ? ` (after K${fmtK(x.rebate)} dependant rebate)` : ""}`, x.tax]);
-  if(x.superEmployee) ded.push(["Super 6%", x.superEmployee]);
-  if(x.superExtra) ded.push(["Extra super", x.superExtra]);
+// Everything the calculation used for one Employee, laid out so a payroll
+// officer can check each figure by hand: the pay details, every day's
+// hours, each earning, the tax workings, super, each deduction (loans
+// with their balances), leave, where the nett goes and aPay's figures.
+const WEEKDAY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const nz = v => Number(v) || 0;
+function resultBreakdownHtml(r, cmpRow){
+  const x = r.result, pf = (r.pay && r.pay.fields) || {}, ef = r.emp.fields;
+  const yes = v => v === false ? "No" : "Yes";
+  const sec = (title, inner, wide) => `<div class="pay-bd-sec"${wide ? ' style="grid-column:1 / -1;"' : ""}><div class="pay-bd-h">${title}</div>${inner}</div>`;
+  const kv = rows => `<table class="pay-bd-kv"><tbody>${rows.filter(Boolean).map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("")}</tbody></table>`;
+  const rules = PAY_RULES, P = rules.periodsPerYear;
+
+  // 1. Pay details used
+  const salaried = r.paidBy === "Salary";
+  const perPeriod = salaried ? (rules.salaryPerPeriod === "periods" ? `K${fmtK(nz(pf.AnnualSalary))} ÷ ${P}` : `K${fmtK(nz(pf.AnnualSalary))} ÷ 365 × ${rules.periodDays} days`) : "";
+  const restDay = String(pf.RestDay || "Sunday");
+  const details = kv([
+    ["Paid by", salaried ? "Salary" : "Hours"],
+    salaried ? ["Annual salary", `K${fmtK(nz(pf.AnnualSalary))} &nbsp;<span class="pay-note">(this pay: ${perPeriod})</span>`] : ["Hourly rate", `K${fmtK(x.hourlyRate || nz(pf.HourlyRate))}`],
+    salaried && x.hourlyRate ? ["Hourly rate (for leave, overtime)", `K${fmtK(x.hourlyRate)} <span class="pay-note">(salary ÷ ${rules.salaryHoursPerYear} h)</span>`] : null,
+    ["Employment status", esc(pf.EmploymentStatus || "Permanent")],
+    ["Start date", pf.StartDate ? esc(fmtDateDMY(pf.StartDate)) : '<span class="pay-note warn">not set</span>'],
+    ["Tax", `Resident: ${yes(pf.Resident)} &middot; Declaration lodged: ${yes(pf.DeclarationLodged)} &middot; Dependants: ${nz(pf.Dependants)}`],
+    ["Super", pf.SuperMember === false ? "Not a member" : `${esc(pf.SuperFund || "fund not set")}${pf.SuperMemberNo ? " #" + esc(pf.SuperMemberNo) : ""}${nz(pf.SuperExtraPct) ? ` &middot; extra ${nz(pf.SuperExtraPct)}%` : ""}${nz(pf.SuperExtraFixed) ? ` &middot; extra K${fmtK(nz(pf.SuperExtraFixed))}` : ""}`],
+    ["Overtime rule", `${esc(r.overtimePolicy)}${r.overtimePolicy === "Not paid" ? " (every hour at the ordinary rate)" : " (paid only when approved on Entries)"}`],
+    ["Rest day", esc(restDay)],
+    ["Working days / leave day", `${esc((r.workDays || []).map(d => WEEKDAY[d]).join(", ") || "—")} &middot; ${r.hoursPerDay} h a day of leave${ef.DefaultShift ? ` (shift ${esc(ef.DefaultShift)})` : " (no shift: 8 h)"}`],
+    ["Paid to", esc(pf.PayMethod === "Cash" ? "Cash" : "Bank")],
+  ]);
+
+  // 2. Hours, day by day
+  const restIdx = restDay === "Saturday" ? 6 : 0, hol = new Set(r.holidays || []), ordMax = rules.hours.ordinaryPerDay;
+  let tot = { hours: 0, ord: 0, ot: 0, rest: 0, ph: 0 };
+  const dayRows = (r.days || []).slice().sort((a, b) => a.date < b.date ? -1 : 1).map(dd => {
+    const wd = new Date(dd.date + "T00:00:00Z").getUTCDay();
+    let kind = "Ordinary", ord = dd.hours, ot = 0;
+    if(r.overtimePolicy !== "Not paid"){
+      if(hol.has(dd.date)){ kind = "Public holiday"; ord = 0; tot.ph += dd.hours; }
+      else if(wd === restIdx){ kind = "Rest day"; ord = 0; tot.rest += dd.hours; }
+      else { ord = Math.min(dd.hours, ordMax); ot = dd.hours - ord; if(ot > 0) kind = `Ordinary + ${ot.toFixed(2)} h overtime`; }
+    } else if(hol.has(dd.date)) kind = "Public holiday (paid as ordinary)";
+    else if(wd === restIdx) kind = "Rest day (paid as ordinary)";
+    tot.hours += dd.hours; tot.ord += ord; tot.ot += ot;
+    return `<tr><td>${WEEKDAY[wd]} ${esc(fmtDateDMY(dd.date))}</td><td>${esc(dd.timeIn || "")}</td><td>${esc(dd.timeOut || "")}</td>
+      <td class="hrs">${dd.totalHours != null ? Number(dd.totalHours).toFixed(2) : ""}</td><td class="hrs">${dd.breakHours != null ? Math.round(dd.breakHours * 60) + " min" : ""}</td>
+      <td class="hrs"><b>${dd.hours.toFixed(2)}</b></td><td style="font-size:11px;">${esc(kind)}${dd.hours > rules.hours.maxPerDay ? ' <span style="color:var(--status-warning);">&#9888; over ' + rules.hours.maxPerDay + ' h</span>' : ""}</td></tr>`;
+  }).join("");
+  const hoursHtml = salaried && !(r.days || []).length ? `<div class="pay-note">Salaried: paid the salary, not by the hour.${(r.days||[]).length ? "" : " No days recorded."}</div>`
+    : (r.days || []).length ? `<table class="pay-bd-t"><thead><tr><th>Day</th><th>In</th><th>Out</th><th>Total</th><th>Break</th><th>To pay</th><th>Counted as</th></tr></thead><tbody>${dayRows}</tbody>
+        <tfoot><tr style="font-weight:700;"><td>${(r.days||[]).length} days</td><td></td><td></td><td></td><td></td><td class="hrs">${tot.hours.toFixed(2)}</td><td style="font-size:11px;font-weight:400;">${r.overtimePolicy !== "Not paid" ? `ordinary ${tot.ord.toFixed(2)} &middot; overtime ${tot.ot.toFixed(2)} &middot; rest day ${tot.rest.toFixed(2)} &middot; public holiday ${tot.ph.toFixed(2)}` : "all at the ordinary rate"}</td></tr></tfoot></table>
+        ${salaried ? '<div class="pay-note">Salaried: these hours are shown for attendance only; the salary is paid.</div>' : ""}
+        ${r.overtime && r.overtime.unpaid > 0 ? `<div class="pay-note warn">&#9888; ${r.overtime.unpaid.toFixed(2)} h of overtime / rest-day / public-holiday hours not approved on Entries, so not paid.</div>` : ""}`
+    : `<div class="pay-note warn">No hours recorded in this Pay Period.</div>`;
+
+  // 3. Earnings
+  const flag = (b, t) => b === false ? `<span class="pay-note">no</span>` : t;
+  const earn = x.lines.map(l => `<tr><td>${esc(l.code)}</td><td>${esc(l.label)}</td><td class="hrs">${l.qty != null ? Number(l.qty).toFixed(2) + " h" : ""}</td><td class="hrs">${l.rate != null ? fmtK(l.rate) : ""}</td>
+    <td class="hrs">${fmtK(l.amount)}</td><td style="text-align:center;">${flag(l.taxable, "&#10003;")}</td><td style="text-align:center;">${flag(l.superable, "&#10003;")}</td><td style="text-align:center;">${flag(l.cash, "&#10003;")}</td></tr>`).join("");
+  const earnings = `<table class="pay-bd-t"><thead><tr><th>Code</th><th>What</th><th>Qty</th><th>Rate</th><th>Amount</th><th>Taxed</th><th>Super</th><th>Cash</th></tr></thead><tbody>${earn}</tbody>
+    <tfoot><tr style="font-weight:700;"><td></td><td>Gross</td><td></td><td></td><td class="hrs">${fmtK(x.gross)}</td><td colspan="3"></td></tr></tfoot></table>
+    ${x.lines.some(l => l.cash === false) ? `<div class="pay-note">Not paid in cash (e.g. a housing benefit) is taxed but not added to the nett.</div>` : ""}`;
+
+  // 4. Tax workings
+  const w = PAY_ENGINE.taxWorkings(x.taxable, { resident: pf.Resident !== false, declaration: pf.DeclarationLodged !== false, dependants: Math.max(0, Math.min(3, Math.round(nz(pf.Dependants)))) }, rules);
+  const pct = v => (v * 100).toFixed(v * 100 % 1 ? 1 : 0) + "%";
+  const taxRows = [
+    ["Taxable pay this fortnight", `K${fmtK(x.taxable)}${x.sacrifice ? ` <span class="pay-note">(gross K${fmtK(x.gross)} less K${fmtK(x.sacrifice)} salary sacrifice)</span>` : ""}`],
+    ["× " + w.periods + " = yearly taxable pay", `K${fmtK(w.annualTaxable)}`],
+    [`Less the K${fmtK(rules.tax.annualDeduction)} yearly deduction`, w.deduction ? `K${fmtK(w.income)}` : `K${fmtK(w.income)} <span class="pay-note">(no deduction: ${esc(w.scale)})</span>`],
+  ].concat(w.bands.map(b => [`&nbsp;&nbsp;${pct(b.rate)} on K${fmtK(b.from)} – ${b.to == null ? "and over" : "K" + fmtK(b.to)}`, `K${fmtK(b.amount)} × ${pct(b.rate)} = K${fmtK(b.tax)}`]))
+    .concat([["Yearly tax before rebate", `K${fmtK(w.grossTax)}`]])
+    .concat(w.rebateRule ? [[`Dependant rebate (${w.rebateRule.dependants}${w.rebateRule.dependants >= 3 ? "+" : ""}: ${pct(w.rebateRule.pct)}, min K${fmtK(w.rebateRule.min)}, max K${fmtK(w.rebateRule.max)})`, `− K${fmtK(w.rebate)}`]] : [])
+    .concat([["Yearly tax", `K${fmtK(w.annualTax)}`], [`÷ ${w.periods} = tax this fortnight`, `<b>K${fmtK(w.periodTax)}</b>${Math.abs(w.periodTax - x.tax) > 0.005 ? ` <span class="pay-note warn">(charged K${fmtK(x.tax)})</span>` : ""}`]]);
+  const taxHtml = kv(taxRows);
+
+  // 5. Super
+  const se = rules.super || {};
+  const superHtml = pf.SuperMember === false ? `<div class="pay-note">Not a super member: no super taken or paid.</div>` : kv([
+    ["Pay that counts for super", `K${fmtK(x.superBase)} <span class="pay-note">(earnings ticked for super above)</span>`],
+    ["Employee", `K${fmtK(x.superBase)} × ${pct((se.employeePct != null ? se.employeePct : 6) / 100)} = <b>K${fmtK(x.superEmployee)}</b>`],
+    x.superExtra ? ["Extra (voluntary)", `K${fmtK(x.superExtra)}`] : null,
+    ["Employer (paid on top)", `K${fmtK(x.superBase)} × ${pct((se.employerPct != null ? se.employerPct : 8.4) / 100)} = <b>K${fmtK(x.superEmployer)}</b>`],
+    ["Total to the fund", `K${fmtK(x.superEmployee + x.superExtra + x.superEmployer)}`],
+  ]);
+
+  // 6. Deductions
+  const codes = payCodesByCode();
+  const dedRows = [];
+  if(x.sacrifice) dedRows.push(["Salary sacrifice", "before tax", "", x.sacrifice]);
+  dedRows.push(["TAX", "Salary &amp; wages tax", "to IRC", x.tax]);
+  if(x.superEmployee) dedRows.push(["Super", "Employee super", esc(pf.SuperFund || "fund"), x.superEmployee]);
+  if(x.superExtra) dedRows.push(["Super", "Extra super", esc(pf.SuperFund || "fund"), x.superExtra]);
   (x.deductions || []).forEach(dd => {
-    const loan = (r.loanLines || []).find(l => l.code === dd.code && l.amount === dd.amount);
-    ded.push([`${dd.code}${loan ? ` loan (balance K${fmtK(loan.balanceBefore)} → K${fmtK(loan.balanceAfter)})` : dd.kind === "external" ? " (paid on)" : ""}`, dd.amount]);
+    const c = codes[dd.code] || {};
+    const loan = (r.loanLines || []).find(l => l.code === dd.code && Math.abs(l.amount - dd.amount) < 0.005);
+    const item = (r.items || []).find(i => String(i.fields.Code).toUpperCase() === dd.code);
+    const how = loan ? `loan: owed K${fmtK(loan.balanceBefore)} → K${fmtK(loan.balanceAfter)}${loan.balanceAfter <= 0 ? " (paid off)" : ""}`
+      : dd.kind === "external" ? `paid on to ${esc(c.payeeName || c.description || dd.code)}` : item ? "every pay" : "this pay only";
+    dedRows.push([esc(dd.code), esc(c.description || ""), how, dd.amount]);
   });
-  const disb = PayrollSetup.disbursements(r.pay, x.net).filter(z => z.amount > 0 || z.method === "Cash")
-    .map(z => z.method === "Cash" ? `Cash K${fmtK(z.amount)}` : `${esc(z.bank || "?")} ${esc(z.account || "(no account)")} K${fmtK(z.amount)}`).join(" &middot; ");
+  const dedTotal = dedRows.reduce((s, d) => s + d[3], 0);
+  const dedHtml = `<table class="pay-bd-t"><thead><tr><th>Code</th><th>What</th><th></th><th>Amount</th></tr></thead><tbody>${dedRows.map(d => `<tr><td>${d[0]}</td><td>${d[1]}</td><td style="font-size:11px;">${d[2]}</td><td class="hrs">${fmtK(d[3])}</td></tr>`).join("")}</tbody>
+    <tfoot><tr style="font-weight:700;"><td></td><td>Total taken</td><td></td><td class="hrs">${fmtK(dedTotal)}</td></tr></tfoot></table>
+    ${kv([["Gross", `K${fmtK(x.gross)}`], x.lines.some(l => l.cash === false) ? ["Less not paid in cash", `− K${fmtK(x.lines.filter(l => l.cash === false).reduce((s, l) => s + l.amount, 0))}`] : null, ["Less deductions", `− K${fmtK(dedTotal)}`], ["Nett", `<b>K${fmtK(x.net)}</b>`]])}`;
+
+  // 7. This pay's entries and leave
+  const entHtml = (r.entries || []).length ? `<table class="pay-bd-t"><thead><tr><th>Type</th><th>Code</th><th>Hours</th><th>Days</th><th>Amount</th><th>Dates</th><th>Note</th></tr></thead><tbody>${r.entries.map(en => { const f = en.fields;
+      return `<tr><td>${esc(f.EntryType)}</td><td>${esc(f.Code)}</td><td class="hrs">${f.Hours ? Number(f.Hours).toFixed(2) : ""}</td><td class="hrs">${f.Days ? Number(f.Days).toFixed(2) : ""}</td><td class="hrs">${f.Amount ? fmtK(f.Amount) : ""}</td>
+      <td style="font-size:11px;">${f.FromDate ? esc(fmtDateDMY(f.FromDate)) : ""}${f.ToDate && String(f.ToDate).slice(0,10) !== String(f.FromDate).slice(0,10) ? " – " + esc(fmtDateDMY(f.ToDate)) : ""}</td><td style="font-size:11px;">${esc(f.Note || "")}</td></tr>`; }).join("")}</tbody></table>`
+    : `<div class="pay-note">No entries this pay.</div>`;
+  const lvHtml = (r.leaveBal || []).length ? `<table class="pay-bd-t"><thead><tr><th>Leave</th><th>Opening</th><th>From</th><th>Accrued</th><th>Taken</th><th>Balance at PPE</th></tr></thead><tbody>${r.leaveBal.map(b =>
+      `<tr><td>${esc(b.type)}</td><td class="hrs">${b.opening.toFixed(2)}</td><td style="font-size:11px;">${esc(fmtDateDMY(b.from))}</td><td class="hrs">${b.accrued.toFixed(2)}</td><td class="hrs">${b.taken.toFixed(2)}</td><td class="hrs"><b>${b.balance.toFixed(2)}</b> ${esc(b.unit || "")}</td></tr>`).join("")}</tbody></table>
+      ${(r.leaveBal || []).some(b => b.casual) ? '<div class="pay-note">Casual: no leave accrues.</div>' : ""}`
+    : `<div class="pay-note">No leave balances yet (needs a start date or an opening balance on Employee Pay).</div>`;
+
+  // 8. Where the nett goes
+  const disb = PayrollSetup.disbursements(r.pay, x.net);
+  const disbHtml = disb.length ? `<table class="pay-bd-t"><tbody>${disb.map(z => z.method === "Cash" ? `<tr><td>Cash</td><td></td><td class="hrs">${fmtK(z.amount)}</td></tr>`
+      : `<tr><td>${esc(z.bank || "?")} ${esc(z.branch || "")}</td><td>${esc(z.account || "(no account)")} ${esc(z.name || "")}</td><td class="hrs">${fmtK(z.amount)}</td></tr>`).join("")}</tbody></table>` : `<div class="pay-note">—</div>`;
+
+  // 9. aPay, figure by figure
+  let cmpHtml = "";
+  if(cmpRow && cmpRow.cg){
+    const nm = { gross: "Gross", tax: "Tax", super: "Super (employee)", superEmployer: "Super (employer)", deductions: "Deductions", net: "Nett" };
+    cmpHtml = sec("Compared with aPay", `<table class="pay-bd-t"><thead><tr><th></th><th>CG Time</th><th>aPay</th><th>Difference</th></tr></thead><tbody>${Object.keys(nm).filter(k => cmpRow.apay[k] !== "" && cmpRow.apay[k] != null).map(k =>
+      `<tr><td>${nm[k]}</td><td class="hrs">${fmtK(cmpRow.cg[k])}</td><td class="hrs">${fmtK(cmpRow.apay[k])}</td><td class="hrs" style="${cmpRow.off.includes(k) ? "color:var(--status-warning);font-weight:700;" : ""}">${fmtK(cmpRow.diff[k])}</td></tr>`).join("")}</tbody></table>
+      ${cmpRow.apay.hours !== "" && cmpRow.apay.hours != null && !salaried ? `<div class="pay-note">Hours: CG Time ${r.hours.toFixed(2)}, aPay ${Number(cmpRow.apay.hours).toFixed(2)}</div>` : ""}`);
+  }
+
+  // Overtime not approved is shown under Hours, so it isn't repeated here.
+  const warns = [...new Set((r.problems || []).concat(x.warnings || [], r.flags || [], r.notes || []))].filter(m => !/not approved/.test(m));
   return `
-    <div style="display:grid;grid-template-columns:1.3fr 1fr;gap:18px;padding:6px 4px;">
-      <div><div class="pay-note" style="font-weight:700;margin-bottom:4px;">Earnings</div>
-        <table><tbody>${lines}<tr style="font-weight:700;"><td></td><td>Gross</td><td></td><td></td><td class="hrs">${fmtK(x.gross)}</td></tr></tbody></table></div>
-      <div><div class="pay-note" style="font-weight:700;margin-bottom:4px;">Deductions</div>
-        <table><tbody>${ded.map(([a,b]) => `<tr><td>${esc(a)}</td><td class="hrs">${fmtK(b)}</td></tr>`).join("")}<tr style="font-weight:700;"><td>Nett</td><td class="hrs">${fmtK(x.net)}</td></tr></tbody></table>
-        <div class="pay-note" style="margin-top:6px;">Employer super 8.4%: K${fmtK(x.superEmployer)} &middot; Taxable pay K${fmtK(x.taxable)}</div>
-        <div class="pay-note" style="margin-top:4px;">Paid to: ${disb || "—"}</div>
-        ${(r.notes || []).length ? `<div class="pay-note warn" style="margin-top:4px;">${r.notes.map(esc).join("<br>")}</div>` : ""}
-      </div>
+    <div class="pay-bd">
+      ${warns.length ? `<div class="pay-note warn" style="grid-column:1 / -1;">&#9888; ${warns.map(esc).join("<br>&#9888; ")}</div>` : ""}
+      ${sec("Pay details used", details)}
+      ${sec("Earnings", earnings)}
+      ${sec(`Hours, day by day${salaried ? "" : ` (${r.hours.toFixed(2)} h)`}`, hoursHtml, true)}
+      ${sec("Tax workings", taxHtml)}
+      ${sec("Super", superHtml)}
+      ${sec("Deductions and nett", dedHtml)}
+      ${sec("Paid to", disbHtml)}
+      ${sec("Entries this pay", entHtml)}
+      ${sec("Leave", lvHtml)}
+      ${cmpHtml}
     </div>`;
 }
 
@@ -1243,4 +1402,156 @@ function cashListHtml(pg, period, bf){
       <tbody>${rows}</tbody>
       <tfoot><tr><th colspan="2">Total</th><th class="r">${fmtK(bf.cashTotal)}</th>${denoms.map(dn => `<th class="r">${totals[dn.label] || ""}</th>`).join("")}<th></th></tr></tfoot></table>
     <p><button onclick="window.print()">Print</button></p></body></html>`;
+}
+
+/* =====================================================================
+   PAYROLL -> DISBURSEMENTS
+   Where the pay run's money goes, for checking before anything is paid
+   and for the records: nett by bank and account, cash (with the notes
+   and coins to draw), tax to IRC, super to each fund, deductions paid on
+   to outside bodies, deductions kept, and a check that it all adds up.
+   The sums are in disbursements.js.
+   ===================================================================== */
+async function renderPayrollDisbursementsTab(){
+  const container = document.getElementById("empTabContent");
+  container.innerHTML = `
+    <div class="filter-bar">
+      <button class="print-btn" id="dsReload">Recalculate</button>
+      <button class="print-btn" id="dsPrint">Print</button>
+      <button class="print-btn" id="dsCsv">Download (Excel CSV)</button>
+      <label class="pay-note" style="display:flex;align-items:center;gap:6px;"><input type="checkbox" id="dsK100" ${dsUseK100 ? "checked" : ""}> Use K100 notes for cash</label>
+    </div>
+    <div id="dsBody"><div class="panel"><div class="pay-note">Calculating&hellip;</div></div></div>`;
+  const pg = payrollSel.payGroup;
+  document.getElementById("dsReload").addEventListener("click", async () => { await loadPayCodes(true); await loadPayGroupPayData(pg, true); renderPayrollDisbursementsBody(); });
+  document.getElementById("dsK100").addEventListener("change", e => { dsUseK100 = e.target.checked; renderPayrollDisbursementsBody(); });
+  document.getElementById("dsPrint").addEventListener("click", () => { const r = disbursementsFor(); if(r) openDocInNewTab(disbursementsDocHtml(r)); });
+  document.getElementById("dsCsv").addEventListener("click", downloadDisbursementsCsv);
+  if(pg) await Promise.all([loadPayCodes(), loadPayGroupPayData(pg)]);
+  renderPayrollDisbursementsBody();
+}
+let dsUseK100 = false;
+
+function disbursementsFor(){
+  const period = findPeriodByKey(payrollSel.periodKey), pg = payrollSel.payGroup;
+  if(!period || !pg) return null;
+  const res = payrollResultsFor(period, pg);
+  if(!res) return null;
+  const rows = res.rows.map(r => ({ num: r.emp.fields.EmployeeNumber, name: r.emp.fields.Title || r.emp.fields.EmployeeNumber,
+    pay: (r.pay && r.pay.fields) || {}, result: r.result, problems: r.problems,
+    disbursements: r.result && r.result.net >= 0 ? PayrollSetup.disbursements(r.pay, r.result.net) : [] }));
+  const d = Disbursements.build(rows, payCodesByCode(), a => BankFile.cashBreakdown(a, dsUseK100));
+  return { d, period, pg, g: payGroupItem(pg) };
+}
+
+function disbursementsSectionsHtml(r){
+  const { d, period, pg } = r, T = d.totals;
+  const tr = cells => `<tr>${cells.map(([v, cls]) => `<td${cls ? ` class="${cls}"` : ""}>${v}</td>`).join("")}</tr>`;
+  const money = v => [fmtK(v), "hrs"];
+  const head = cols => `<thead><tr>${cols.map(c => `<th>${c}</th>`).join("")}</tr></thead>`;
+  const tot = (label, span, v, extra) => `<tfoot><tr style="font-weight:700;"><td colspan="${span}">${label}</td><td class="hrs">${fmtK(v)}</td>${extra || ""}</tr></tfoot>`;
+  const ok = (diff) => Math.abs(diff) < 0.005 ? `<span style="color:var(--status-success, green);">&#10003; balances</span>` : `<span style="color:var(--status-warning);font-weight:700;">&#9888; out by K${fmtK(diff)}</span>`;
+
+  const summary = `
+    <div class="panel" style="margin-bottom:16px;">
+      <h3><span>&#128176;</span>${esc(pg)} &middot; ${esc(periodLabel(period))} &middot; PPE ${esc(fmtDateDMY(period.fields.PPEEnd))} &middot; pay date ${esc(fmtDateDMY(period.fields.PayDate))} <span class="badge" style="margin-left:8px;">Preview</span></h3>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:18px;margin-top:8px;">
+        <table><tbody>
+          ${tr([["Gross pay"], money(T.gross)])}
+          ${T.nonCash ? tr([["less pay not in cash (e.g. housing benefit)"], money(-T.nonCash)]) : ""}
+          ${T.sacrifice ? tr([["less salary sacrifice"], money(-T.sacrifice)]) : ""}
+          ${tr([["less tax"], money(-T.tax)])}
+          ${tr([["less employee super"], money(-(T.superEmployee + T.superExtra))])}
+          ${tr([["less deductions paid on"], money(-T.external)])}
+          ${tr([["less deductions kept (loans etc.)"], money(-T.kept)])}
+          <tr style="font-weight:700;"><td>Nett pay</td><td class="hrs">${fmtK(T.net)}</td></tr>
+          <tr><td class="pay-note">Gross check</td><td class="hrs">${ok(d.check.diff)}</td></tr>
+        </tbody></table>
+        <table><tbody>
+          ${tr([["Nett to banks"], money(T.bank)])}
+          ${tr([["Nett in cash"], money(T.cash)])}
+          <tr><td class="pay-note">Nett check</td><td class="hrs">${ok(d.check.netDiff)}</td></tr>
+          ${tr([["Tax to IRC (SWT)"], money(T.tax)])}
+          ${tr([["Super to funds (employee + employer)"], money(T.superEmployee + T.superExtra + T.superEmployer)])}
+          ${tr([["Deductions paid on to others"], money(T.external)])}
+          <tr style="font-weight:700;"><td>Total going out</td><td class="hrs">${fmtK(d.check.outflow)}</td></tr>
+          ${tr([[`<span class="pay-note">Employer cost (gross in cash + employer super)</span>`], money(d.check.employerCost)])}
+        </tbody></table>
+      </div>
+      ${d.left.length ? `<div class="pay-note warn" style="margin-top:8px;">&#9888; Not in these figures (not calculated): ${d.left.map(l => `${esc(l.num)} ${esc(l.name)} &mdash; ${esc(l.why)}`).join("; ")}</div>` : ""}
+    </div>`;
+
+  const banks = d.banks.map(b => `
+    <h4 style="margin:12px 0 4px;">${esc(b.bank)} <span class="pay-note">${b.lines.length} payment${b.lines.length === 1 ? "" : "s"}</span></h4>
+    <table>${head(["Employee #", "Name", "Branch", "Account", "Account name", "Amount"])}
+      <tbody>${b.lines.map(l => tr([[esc(l.num)], [esc(l.name)], [esc(l.branch) || '<span class="pay-note warn">none</span>'], [esc(l.account) || '<span class="pay-note warn">none</span>'], [esc(l.accountName)], money(l.amount)])).join("")}</tbody>
+      ${tot(`${esc(b.bank)} total`, 5, b.total)}</table>`).join("");
+
+  const denoms = BankFile.DENOMINATIONS.map(x => x.label).filter(k => d.notes[k]);
+  const cash = d.cash.length ? `
+    <table>${head(["Employee #", "Name", "Amount"].concat(denoms))}
+      <tbody>${d.cash.map(c => tr([[esc(c.num)], [esc(c.name)], money(c.amount)].concat(denoms.map(k => [c.notes[k] || "", "hrs"])))).join("")}</tbody>
+      <tfoot><tr style="font-weight:700;"><td colspan="2">Total cash to draw</td><td class="hrs">${fmtK(d.cashTotal)}</td>${denoms.map(k => `<td class="hrs">${d.notes[k]}</td>`).join("")}</tr></tfoot></table>` : `<div class="pay-note">Nobody is paid in cash.</div>`;
+
+  const funds = d.funds.length ? d.funds.map(f => `
+    <h4 style="margin:12px 0 4px;">${esc(f.fund)}</h4>
+    <table>${head(["Employee #", "Name", "Member #", "Super pay", "Employee", "Employer", "Total"])}
+      <tbody>${f.lines.map(l => tr([[esc(l.num)], [esc(l.name)], [esc(l.memberNo) || '<span class="pay-note warn">none</span>'], money(l.base), money(l.employee), money(l.employer), money(l.employee + l.employer)])).join("")}</tbody>
+      <tfoot><tr style="font-weight:700;"><td colspan="4">${esc(f.fund)} total</td><td class="hrs">${fmtK(f.employee)}</td><td class="hrs">${fmtK(f.employer)}</td><td class="hrs">${fmtK(f.total)}</td></tr></tfoot></table>`).join("") : `<div class="pay-note">No super this pay.</div>`;
+
+  const payees = d.payees.length ? d.payees.map(p => `
+    <h4 style="margin:12px 0 4px;">${esc(p.code)} &middot; ${esc(p.payee)} <span class="pay-note">${p.branch || p.account ? `${esc(p.branch)} ${esc(p.account)}${p.reference ? " &middot; ref " + esc(p.reference) : ""}` : '<span class="warn">no bank details on Settings &rarr; Pay Codes</span>'}</span></h4>
+    <table>${head(["Employee #", "Name", "Amount"])}<tbody>${p.lines.map(l => tr([[esc(l.num)], [esc(l.name)], money(l.amount)])).join("")}</tbody>${tot(`${esc(p.code)} total`, 2, p.total)}</table>`).join("") : `<div class="pay-note">No deductions paid on to others this pay.</div>`;
+
+  const kept = d.kept.length ? `<table>${head(["Code", "What", "Employees", "Total"])}<tbody>${d.kept.map(k => tr([[esc(k.code)], [esc(k.description)], [k.lines.map(l => `${esc(l.num)} ${fmtK(l.amount)}`).join(", "), ""], money(k.total)])).join("")}</tbody>${tot("Total kept", 3, T.kept)}</table>` : `<div class="pay-note">None.</div>`;
+
+  const tax = d.tax.length ? `<table>${head(["Employee #", "Name", "Taxable pay", "Tax"])}<tbody>${d.tax.map(t => tr([[esc(t.num)], [esc(t.name)], money(t.taxable), money(t.tax)])).join("")}</tbody>${tot(`Total to IRC (${d.tax.length} Employee${d.tax.length === 1 ? "" : "s"} taxed)`, 3, d.taxTotal)}</table>` : `<div class="pay-note">No tax this pay.</div>`;
+
+  const panel = (icon, title, inner) => `<div class="panel" style="margin-bottom:16px;"><h3><span>${icon}</span>${title}</h3>${inner}</div>`;
+  return summary
+    + panel("&#127974;", `Bank payments &middot; K${fmtK(T.bank)}`, banks || `<div class="pay-note">No bank payments.</div>`)
+    + panel("&#128181;", `Cash &middot; K${fmtK(d.cashTotal)}`, cash)
+    + panel("&#127970;", `Tax to IRC &middot; K${fmtK(d.taxTotal)}`, tax)
+    + panel("&#128200;", `Super to funds &middot; K${fmtK(T.superEmployee + T.superExtra + T.superEmployer)}`, funds)
+    + panel("&#128228;", `Deductions paid on to others &middot; K${fmtK(T.external)}`, payees)
+    + panel("&#128273;", `Deductions kept by ${esc((r.g && r.g.fields.Label) || r.pg)} (loan repayments etc.) &middot; K${fmtK(T.kept)}`, kept);
+}
+
+function renderPayrollDisbursementsBody(){
+  const body = document.getElementById("dsBody");
+  if(!body) return;
+  const period = findPeriodByKey(payrollSel.periodKey), pg = payrollSel.payGroup;
+  if(!period || !pg){ body.innerHTML = `<div class="panel"><div class="pay-note">Choose a Pay Group and Pay Period at the top.</div></div>`; return; }
+  const dd = payGroupPayData[pg];
+  if(!dd || dd.state !== "ok"){ body.innerHTML = payGroupAccessHtml(pg, dd); return; }
+  if(!payCodesItems){ body.innerHTML = `<div class="panel"><div class="pay-note warn">&#9888; Pay codes couldn't be loaded. Run setup/Setup-Payroll.ps1 first.</div></div>`; return; }
+  const r = disbursementsFor();
+  body.innerHTML = r ? disbursementsSectionsHtml(r) : `<div class="panel"><div class="pay-note">Nothing to show.</div></div>`;
+}
+
+function disbursementsDocHtml(r){
+  const css = Array.from(document.querySelectorAll("style")).map(s => s.textContent).join("\n");
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(r.pg)} ${esc(periodLabel(r.period))} - disbursements</title>
+    <style>${css} body{background:#fff!important;padding:18px;font-size:12px;} .panel{box-shadow:none!important;border:1px solid #ccc;page-break-inside:avoid;} h1{font-size:18px;margin:0 0 8px;}</style></head><body>
+    <h1>Disbursement report &mdash; ${esc((r.g && r.g.fields.Label) || r.pg)} (${esc(r.pg)})</h1>
+    ${disbursementsSectionsHtml(r)}
+    <div class="pay-note">Printed ${esc(fmtDateDMY(todayStr()))} from CG Time.</div></body></html>`;
+}
+
+function downloadDisbursementsCsv(){
+  const r = disbursementsFor();
+  if(!r){ cgAlert("Choose a Pay Group and Pay Period you have access to first."); return; }
+  const d = r.d, lines = [["Section", "Group", "Employee#", "Name", "Branch", "Account", "Reference / member #", "Amount", "Employer amount"].join(",")];
+  const add = cells => lines.push(cells.map(v => csvEscape(v == null ? "" : v)).join(","));
+  d.banks.forEach(b => b.lines.forEach(l => add(["Bank", b.bank, l.num, l.name, l.branch, l.account, l.accountName, l.amount.toFixed(2), ""])));
+  d.cash.forEach(c => add(["Cash", "", c.num, c.name, "", "", Object.entries(c.notes).map(([k, n]) => `${n} x ${k}`).join(" "), c.amount.toFixed(2), ""]));
+  d.tax.forEach(t => add(["Tax", "IRC", t.num, t.name, "", "", "", t.tax.toFixed(2), ""]));
+  d.funds.forEach(f => f.lines.forEach(l => add(["Super", f.fund, l.num, l.name, "", "", l.memberNo, l.employee.toFixed(2), l.employer.toFixed(2)])));
+  d.payees.forEach(p => p.lines.forEach(l => add(["Paid on", `${p.code} ${p.payee}`, l.num, l.name, p.branch, p.account, p.reference, l.amount.toFixed(2), ""])));
+  d.kept.forEach(k => k.lines.forEach(l => add(["Kept", `${k.code} ${k.description}`, l.num, l.name, "", "", "", l.amount.toFixed(2), ""])));
+  const blob = new Blob([lines.join("\r\n")], { type: "text/csv;charset=utf-8;" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `CG_Time_Disbursements_${r.pg}_Pay${r.period.fields.PayNumber}-${CG.payPeriod.year(r.period)}_${todayStr()}.csv`;
+  document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(a.href);
 }
