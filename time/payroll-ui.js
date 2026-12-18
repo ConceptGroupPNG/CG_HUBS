@@ -217,6 +217,7 @@ async function addPayCode(){
    PAYROLL -> EMPLOYEE PAY
    ===================================================================== */
 let epFilters = { payGroup: "", employeeNumber: "" };
+let epSearch = "";
 
 async function renderEmployeePayTab(){
   const container = document.getElementById("empTabContent");
@@ -253,7 +254,7 @@ function renderEmployeePayBody(){
     const loans = byEmpNo(d.loans, num).filter(l => (l.fields.Status || "Active") === "Active").length;
     const rate = !pf ? "—" : paidBy === "Salary" ? `K${fmtK(pf.AnnualSalary)} a year` : `K${fmtK(pf.HourlyRate)} an hour`;
     return `
-      <tr class="ep-row${num === epFilters.employeeNumber ? " selected" : ""}" data-emp="${esc(num)}" style="cursor:pointer;">
+      <tr class="ep-row${num === epFilters.employeeNumber ? " selected" : ""}" data-emp="${esc(num)}" data-find="${findText(num, e.fields.Title)}" style="cursor:pointer;">
         <td>${esc(num)}</td><td>${esc(e.fields.Title||"")}</td><td>${esc(paidBy)}</td><td>${rate}</td>
         <td>${pf ? esc(String(pf.Dependants ?? 0)) : "—"}</td><td>${pf ? esc(pf.PayMethod || "Bank") : "—"}</td>
         <td>${items || "—"}</td><td>${loans || "—"}</td>
@@ -265,12 +266,23 @@ function renderEmployeePayBody(){
     <div class="panel" style="margin-bottom:16px;">
       <h3><span>&#128179;</span>${esc(pg)} &mdash; Employee pay details</h3>
       <div class="panel-sub">Each Employee's rate, tax, super and how they're paid, plus their recurring allowances and deductions and any loans being paid off. Only ${esc(pg)}'s Pay Master, approvers and the payroll admins can see this. Click an Employee to set them up or make changes. Paid By (Hours / Salary) is set on Employees.</div>
+      <div class="filter-bar" style="margin:10px 0 0;padding:0;box-shadow:none;background:none;">
+        <div class="filter-field" style="flex:0 1 320px;"><label>Search</label><input type="search" id="epSearch" placeholder="Employee # or name" value="${esc(epSearch)}" autocomplete="off"></div>
+        <span class="pay-note" id="epCount" style="align-self:flex-end;padding-bottom:8px;"></span>
+      </div>
       <table style="margin-top:10px;">
         <thead><tr><th>Employee #</th><th>Name</th><th>Paid By</th><th>Rate</th><th>Dependants</th><th>Paid to</th><th>Allow./Ded.</th><th>Loans</th><th>Pay details</th></tr></thead>
         <tbody>${rows || '<tr><td colspan="9">No active Employees in this Pay Group.</td></tr>'}</tbody>
       </table>
     </div>
     <div id="epDetail">${sel ? employeePayDetailHtml(pg, sel, d) : ""}</div>`;
+  const epApply = () => {
+    const rows = body.querySelectorAll(".ep-row[data-emp]"); let n = 0;
+    rows.forEach(tr => { const ok = listSearchMatches(tr, epSearch); tr.style.display = ok ? "" : "none"; if(ok) n++; });
+    const c = document.getElementById("epCount"); if(c) c.textContent = epSearch ? `Showing ${n} of ${rows.length}` : `${rows.length} Employee${rows.length === 1 ? "" : "s"}`;
+  };
+  document.getElementById("epSearch").addEventListener("input", e => { epSearch = e.target.value; epApply(); });
+  epApply();
   body.querySelectorAll(".ep-row[data-emp]").forEach(tr => tr.addEventListener("click", () => {
     epFilters.employeeNumber = tr.getAttribute("data-emp");
     renderEmployeePayBody();
@@ -645,6 +657,7 @@ async function runPayImport(){
 let resFilters = { periodKey: "", payGroup: "", open: "" };
 // Employees whose breakdown is open on Results ("*" = all of them).
 let resOpen = new Set();
+let resSearch = "";
 // The aPay figures loaded for "Compare with aPay" (parallel run): { fileName, apay rows }.
 let resCompare = null;
 
@@ -752,11 +765,11 @@ function renderPayrollResultsBody(){
       <td class="hrs">${fmtK(x.superEmployee + x.superExtra)}</td><td class="hrs">${fmtK(x.superEmployer)}</td><td class="hrs">${fmtK(x.otherDeductions + x.sacrifice)}</td><td class="hrs"><b>${fmtK(x.net)}</b></td>`
       : `<td colspan="9" style="color:var(--status-warning);">${esc(r.problems.join(" "))}</td>`;
     return `
-      <tr class="payres-row" data-emp="${esc(num)}" style="cursor:pointer;">
+      <tr class="payres-row" data-emp="${esc(num)}" data-find="${findText(num, r.emp.fields.Title)}" style="cursor:pointer;">
         <td><span style="display:inline-block;width:12px;color:var(--ink-muted);">${open ? "&#9662;" : "&#9656;"}</span>${esc(num)}</td><td>${esc(r.emp.fields.Title||"")}</td>${main}
         ${cmpCells(num)}<td style="font-size:11px;color:var(--status-warning);">${x && warn.length ? "&#9888; " + esc(warn.join(" · ")) : ""}</td>
       </tr>
-      ${open && x ? `<tr><td colspan="${cmp ? 14 : 12}" style="background:var(--surface-sunken, rgba(0,0,0,.03));">${resultBreakdownHtml(r, cmpBy[String(num).toUpperCase()])}</td></tr>` : ""}`;
+      ${open && x ? `<tr class="payres-detail" data-for="${esc(num)}"><td colspan="${cmp ? 14 : 12}" style="background:var(--surface-sunken, rgba(0,0,0,.03));">${resultBreakdownHtml(r, cmpBy[String(num).toUpperCase()])}</td></tr>` : ""}`;
   }).join("");
   body.innerHTML = `
     <div class="panel" style="margin-bottom:16px;">
@@ -778,6 +791,7 @@ function renderPayrollResultsBody(){
       <div class="filter-bar" style="margin:0 0 8px 0;padding:0;box-shadow:none;background:none;">
         <button class="print-btn" id="resExpand">${resOpen.has("*") ? "Collapse all" : "Show every breakdown"}</button>
         <button class="print-btn" id="resPrint">Print breakdowns</button>
+        <input type="search" id="resSearch" placeholder="Search Employee # or name" value="${esc(resSearch)}" autocomplete="off" style="flex:0 1 240px;">
         <span class="pay-note">Click a row for everything used to work out that Employee's pay: days and hours, each earning, the tax workings, super, deductions and loans, leave and where the nett goes.</span>
       </div>
       <table>
@@ -792,6 +806,16 @@ function renderPayrollResultsBody(){
     if(resOpen.has(num)) resOpen.delete(num); else resOpen.add(num);
     renderPayrollResultsBody();
   }));
+  const resApply = () => {
+    body.querySelectorAll(".payres-row[data-emp]").forEach(tr => {
+      const ok = listSearchMatches(tr, resSearch);
+      tr.style.display = ok ? "" : "none";
+      const det = body.querySelector(`.payres-detail[data-for="${CSS.escape(tr.getAttribute("data-emp"))}"]`);
+      if(det) det.style.display = ok ? "" : "none";
+    });
+  };
+  document.getElementById("resSearch").addEventListener("input", e => { resSearch = e.target.value; resApply(); });
+  resApply();
   document.getElementById("resExpand").addEventListener("click", () => { resOpen = resOpen.has("*") ? new Set() : new Set(["*"]); renderPayrollResultsBody(); });
   document.getElementById("resPrint").addEventListener("click", () => openDocInNewTab(resultsBreakdownDocHtml(period, pg, res, cmpBy)));
 }

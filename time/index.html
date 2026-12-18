@@ -4274,6 +4274,35 @@ function shiftOptionsHtml(selected, blankLabel){
     .join("");
 }
 
+// Search box for a list that's already drawn: each row carries data-find
+// (its searchable text, lower case); every word typed must appear in it.
+// Rows hidden by other filters carry data-hide="1". Returns rows shown.
+function listSearchMatches(el, q){
+  const words = String(q || "").toLowerCase().split(/\s+/).filter(Boolean);
+  const t = el.getAttribute("data-find") || "";
+  return words.every(w => t.includes(w));
+}
+function findText(...parts){ return esc(parts.filter(v => v != null && v !== "").join(" ").toLowerCase()); }
+
+// Employees list: search, Pay Group and status. Kept while editing rows.
+let empListFilters = { search: "", payGroup: "", status: "" };
+function applyEmployeeListFilters(){
+  const rows = document.querySelectorAll("#empTabContent .emp-row, #empTabContent .emp-edit-row");
+  let shown = 0;
+  rows.forEach(el => {
+    const ok = listSearchMatches(el, empListFilters.search)
+      && (!empListFilters.payGroup || (empListFilters.payGroup === "-" ? !el.getAttribute("data-pg") : el.getAttribute("data-pg") === empListFilters.payGroup))
+      && (!empListFilters.status || el.getAttribute("data-status") === empListFilters.status)
+      || el.classList.contains("emp-edit-row");
+    el.style.display = ok ? "" : "none";
+    if(ok) shown++;
+  });
+  const c = document.getElementById("empListCount");
+  if(c) c.textContent = `Showing ${shown} of ${rows.length}`;
+  const none = document.getElementById("empListNone");
+  if(none) none.style.display = rows.length && !shown ? "" : "none";
+}
+
 function renderEmployeesTab(){
   const container = document.getElementById("empTabContent");
   const dupNums = PayrollApproval.duplicateNumbers(allEmployees);
@@ -4284,7 +4313,7 @@ function renderEmployeesTab(){
 
     if(e.id === editingEmployeeId){
       return `
-        <div class="admin-row emp-edit-row" style="grid-template-columns:${EMP_ROW_COLS};" data-editing-id="${esc(e.id)}">
+        <div class="admin-row emp-edit-row" style="grid-template-columns:${EMP_ROW_COLS};" data-editing-id="${esc(e.id)}" data-find="${findText(f.EmployeeNumber, f.Title, f.Email)}" data-pg="${esc(String(f.PayGroup||"").toUpperCase())}" data-status="${active ? "active" : "inactive"}">
           <div class="admin-key">${esc(f.EmployeeNumber||"—")}</div>
           <div><input type="text" class="emp-edit-name" value="${esc(f.Title||"")}"></div>
           <div><input type="email" class="emp-edit-email" value="${esc(f.Email||"")}" placeholder="name@concept.com.pg" autocomplete="off"></div>
@@ -4303,7 +4332,7 @@ function renderEmployeesTab(){
     }
 
     return `
-      <div class="admin-row emp-row" style="grid-template-columns:${EMP_ROW_COLS};" data-edit-id="${esc(e.id)}">
+      <div class="admin-row emp-row" style="grid-template-columns:${EMP_ROW_COLS};" data-edit-id="${esc(e.id)}" data-find="${findText(f.EmployeeNumber, f.Title, f.Email, f.JobAssignments, f.DefaultShift)}" data-pg="${esc(String(f.PayGroup||"").toUpperCase())}" data-status="${active ? "active" : "inactive"}">
         <div class="admin-key">${esc(f.EmployeeNumber||"—")}</div>
         <div>${esc(f.Title||"—")}</div>
         <div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(f.Email||"")}">${f.Email ? esc(f.Email) : '<span style="color:var(--ink-muted);">—</span>'}</div>
@@ -4323,9 +4352,25 @@ function renderEmployeesTab(){
       <div class="panel-sub">Internal Employees, distinct from Consulting Resources &mdash; a function entirely of CG Time. Writes straight to CG_Employees.${allPayGroups.length===0 ? ' No Pay Groups on file yet — add one from the Pay Groups tab first.' : ''} Click a row to edit it.</div>
       ${dupNums.length ? `<div class="pay-note warn" style="margin-top:8px;">&#9888; Employee # used more than once: <b>${esc(dupNums.join(", "))}</b>. Each Employee needs their own number &mdash; otherwise both pick up the same time records and are paid the same hours twice. Fix it in the CG_Employees list (Employee # can't be changed here); until then the Pay Group can't be approved on the Payroll tab.</div>` : ""}
     </div>
+    <div class="filter-bar" style="margin-bottom:12px;">
+      <div class="filter-field" style="flex:1 1 260px;"><label>Search</label><input type="search" id="empListSearch" placeholder="Employee #, name or email" value="${esc(empListFilters.search)}" autocomplete="off"></div>
+      <div class="filter-field"><label>Pay Group</label><select id="empListPg"><option value="">All Pay Groups</option>${(() => {
+        const pgs = [...new Set(allEmployees.map(e => String(e.fields.PayGroup||"").trim().toUpperCase()).filter(Boolean))].sort();
+        const labels = Object.fromEntries(allPayGroups.map(g => [String(g.fields.Title||"").toUpperCase(), g.fields.Label]));
+        return pgs.map(c => `<option value="${esc(c)}" ${c === empListFilters.payGroup ? "selected" : ""}>${esc(c)}${labels[c] ? " — " + esc(labels[c]) : ""} (${allEmployees.filter(e => String(e.fields.PayGroup||"").trim().toUpperCase() === c).length})</option>`).join("")
+          + (allEmployees.some(e => !String(e.fields.PayGroup||"").trim()) ? `<option value="-" ${empListFilters.payGroup === "-" ? "selected" : ""}>No Pay Group</option>` : "");
+      })()}</select></div>
+      <div class="filter-field"><label>Status</label><select id="empListStatus">
+        <option value="" ${!empListFilters.status ? "selected" : ""}>Active and inactive</option>
+        <option value="active" ${empListFilters.status === "active" ? "selected" : ""}>Active only</option>
+        <option value="inactive" ${empListFilters.status === "inactive" ? "selected" : ""}>Inactive only</option></select></div>
+      <button class="print-btn" id="empListClear">Clear</button>
+      <span class="pay-note" id="empListCount" style="align-self:flex-end;padding-bottom:8px;"></span>
+    </div>
     <div class="res-table-wrap" style="margin-bottom:16px;">
       <div class="admin-row head" style="grid-template-columns:${EMP_ROW_COLS};"><div>Employee #</div><div>Name</div><div>Email</div><div>Pay Group</div><div>Job Assignment(s)</div><div>Default Shift</div><div>T&amp;A Method</div><div>Paid By</div><div>Status</div><div></div></div>
       ${rows || `<div style="padding:16px 18px;font-size:12px;color:var(--ink-muted);">No Employees on file yet in CG_Employees &mdash; add the first one below.</div>`}
+      <div id="empListNone" style="display:none;padding:16px 18px;font-size:12px;color:var(--ink-muted);">No Employees match the search and filters.</div>
     </div>
     <div id="empEditMsg" style="font-size:11.5px;margin-bottom:10px;min-height:14px;"></div>
     <div class="panel">
@@ -4353,6 +4398,13 @@ function renderEmployeesTab(){
       <div id="empAddMsg" style="font-size:11.5px;margin-top:8px;min-height:14px;"></div>
     </div>
   `;
+
+  const sIn = document.getElementById("empListSearch");
+  sIn.addEventListener("input", () => { empListFilters.search = sIn.value; applyEmployeeListFilters(); });
+  document.getElementById("empListPg").addEventListener("change", e => { empListFilters.payGroup = e.target.value; applyEmployeeListFilters(); });
+  document.getElementById("empListStatus").addEventListener("change", e => { empListFilters.status = e.target.value; applyEmployeeListFilters(); });
+  document.getElementById("empListClear").addEventListener("click", () => { empListFilters = { search: "", payGroup: "", status: "" }; renderEmployeesTab(); });
+  applyEmployeeListFilters();
 
   // Row click opens edit mode — but not when the click landed on the
   // Deactivate/Activate button, which has its own handler below.
