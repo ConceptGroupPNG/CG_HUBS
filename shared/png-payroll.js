@@ -62,6 +62,29 @@
     return { income, gross, rebate, tax: Math.max(0, gross - rebate) };
   }
 
+  // The same calculation as periodTax, step by step, for showing how a
+  // fortnight's tax was worked out: yearly taxable pay, the deduction, tax
+  // in each band, the dependant rebate and the fortnight's share.
+  function taxWorkings(taxablePay, opts, rules) {
+    const o = Object.assign({ resident: true, declaration: true, dependants: 0 }, opts);
+    const t = rules.tax, P = rules.periodsPerYear;
+    const annualTaxable = taxablePay * P;
+    const a = annualTax(annualTaxable, o, rules);
+    const scale = scaleFor(o, rules);
+    const bands = []; let low = 0;
+    for (const b of scale) {
+      const high = b.upTo == null ? Infinity : b.upTo;
+      if (a.income > low) bands.push({ from: low, to: b.upTo == null ? null : high, rate: b.rate, amount: Math.min(a.income, high) - low, tax: (Math.min(a.income, high) - low) * b.rate });
+      low = high;
+    }
+    const d = t.dependantRebate || {};
+    const n = Math.min(Math.floor(o.dependants || 0), (d.pct || [0]).length - 1);
+    const rebateRule = (o.resident && o.declaration && d.enabled && o.dependants > 0) ? { dependants: n, pct: d.pct[n], min: d.min[n], max: d.max[n] } : null;
+    return { periods: P, taxablePay, annualTaxable, deduction: annualTaxable - a.income > 0 ? Math.min(annualTaxable, annualTaxable - a.income) : 0,
+      income: a.income, scale: o.resident === false ? "non-resident" : o.declaration === false ? "no declaration" : "resident", bands,
+      grossTax: a.gross, rebateRule, rebate: a.rebate, annualTax: a.tax, periodTax: r2(a.tax / P) };
+  }
+
   // Salary or wages tax on one fortnight's taxable pay.
   function periodTax(taxablePay, opts, rules) {
     const P = rules.periodsPerYear, a = annualTax(taxablePay * P, opts, rules);
@@ -197,6 +220,6 @@
     return employerHeadcount >= rules.super.mandatoryFromEmployees && monthsOfService >= rules.super.eligibleAfterMonths;
   }
 
-  const api = { scaleTax, dependantRebate, annualTax, periodTax, splitHours, payslip, leavePayout, superRequired, weekday, r2 };
+  const api = { scaleTax, dependantRebate, annualTax, periodTax, taxWorkings, splitHours, payslip, leavePayout, superRequired, weekday, r2 };
   if (typeof module !== "undefined") module.exports = api; else root.PNGPayroll = api;
 })(typeof window !== "undefined" ? window : globalThis);

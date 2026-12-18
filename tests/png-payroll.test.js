@@ -151,3 +151,19 @@ test("hourly worker: super 6% / 8.4% on base pay only; a housing allowance is ta
   near(ps.superEmployer, 88.20);
   near(ps.tax, 181.74, 0.011);                                            // Alesco 181.74, formula 181.73
 });
+
+test("taxWorkings shows the steps and lands on the same tax as periodTax", () => {
+  const P = require("../shared/png-payroll.js"), R = require("../shared/png-payroll-rules.js");
+  for (const [pay, dep] of [[500, 0], [1200, 0], [2000, 3], [3500, 1], [8000, 2], [700, 2]]) {
+    const w = P.taxWorkings(pay, { dependants: dep }, R), t = P.periodTax(pay, { dependants: dep }, R);
+    assert.equal(w.periodTax, t.tax, `pay ${pay} dep ${dep}`);
+    assert.equal(w.annualTaxable, pay * 26);
+    assert.equal(w.deduction, 200);
+    const bandTax = w.bands.reduce((s, b) => s + b.tax, 0);
+    assert.ok(Math.abs(bandTax - w.grossTax) < 1e-6);
+    assert.ok(Math.abs(Math.max(0, w.grossTax - w.rebate) - w.annualTax) < 1e-6);
+  }
+  const w = P.taxWorkings(2000, { dependants: 3 }, R);
+  assert.equal(w.rebateRule.dependants, 3);
+  assert.equal(P.taxWorkings(2000, { declaration: false }, R).scale, "no declaration");
+});
