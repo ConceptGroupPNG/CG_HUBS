@@ -700,9 +700,9 @@
 
 
     <div class="nav-group">Employee Time</div>
+    <div class="nav-item" data-view="settings"><span class="ic">&#9881;</span>Settings</div>
     <div class="nav-item" data-view="employees"><span class="ic">&#128100;</span>Employees</div>
     <div class="nav-item" data-view="payroll"><span class="ic">&#128176;</span>Payroll</div>
-    <div class="nav-item" data-view="settings"><span class="ic">&#9881;</span>Settings</div>
 
     <div class="nav-group">Report</div>
     <div class="nav-item" data-view="reports"><span class="ic">&#9776;</span>Reports</div>
@@ -3992,7 +3992,7 @@ const EMPLOYEES_TABS = [
   { key: "time-exceptions", label: "Time Exceptions", render: () => renderTimeExceptionsTab() },
 ];
 
-// Payroll (sidebar, between Employees and Settings): one Tab per step of
+// Payroll (sidebar, last under Employee Time, after Settings and Employees): one Tab per step of
 // a pay run. Hours is the former Employees -> Payroll tab, unchanged
 // (approval, Payroll CSV, Close Pay Period). The other Tabs are being
 // built and say what they will do. Like Settings, these draw into
@@ -4057,7 +4057,7 @@ function payrollSelBarHtml(){
     </div>`;
 }
 
-// Settings (sidebar, under Employee Time): the set-up Tabs moved off the
+// Settings (sidebar, first under Employee Time): the set-up Tabs moved off the
 // Employees page. They draw into #empTabContent like every Employees Tab,
 // so only one of the two pages holds that element at a time — each page
 // empties the other when it opens.
