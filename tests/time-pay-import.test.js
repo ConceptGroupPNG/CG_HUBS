@@ -127,3 +127,18 @@ test("compare with aPay: within 2 toea is a match", () => {
   assert.deepEqual(c.apayOnly, ["XX003"]);
   assert.equal(c.totals.net.apay, 270);
 });
+
+test("plan: a balance added to the file later corrects a loan that went in without one", () => {
+  const first = P.plan(P.readWorkbook(book), ctx());
+  const loans = first.loans.map((l, i) => ({ id: "l" + i, fields: Object.assign({}, l.fields) }));
+  const withBalance = JSON.parse(JSON.stringify(book));
+  withBalance.Loans[2][3] = 650;   // XX002 RCASH now has its balance owing
+  const p = P.plan(P.readWorkbook(withBalance), ctx({ loans, employees: first.employees.map((e, i) => ({ id: "e" + i, fields: e.fields })) }));
+  const upd = p.loans.filter(l => l.action === "update");
+  assert.equal(upd.length, 1);
+  assert.equal(upd[0].code, "RCASH");
+  assert.equal(upd[0].fields.Principal, 650);
+  assert.doesNotMatch(upd[0].fields.Note, /BALANCE NOT KNOWN/);
+  assert.equal(upd[0].fields.Note, "aPay ref A2");
+  assert.equal(p.loans.find(l => l.fields.Code === "SLOAN").action, "same", "a loan whose balance hasn't changed is left alone");
+});
