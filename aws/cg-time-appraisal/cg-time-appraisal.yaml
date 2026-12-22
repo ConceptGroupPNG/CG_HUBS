@@ -1,0 +1,167 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  CG Time - "Appraise timesheets" service. A small Lambda behind an HTTP API that sends one Pay
+  Group's timesheet findings (text only) to Claude on Amazon Bedrock (Australia inference profile)
+  and returns a written appraisal. Only people signed in to CG Time (Entra ID token for the CG Time
+  app registration) can call it. Nothing is stored in AWS; logs keep token counts and errors only.
+
+Parameters:
+  TenantId:
+    Type: String
+    Default: ea9e105c-2df6-47ef-a8e3-b4aa1d788423
+    Description: Entra tenant ID CG Time signs in to (Concept Group)
+  ClientId:
+    Type: String
+    Default: b8139965-9ca3-493e-85b4-95f799f8e8ba
+    Description: Application (client) ID of the CG Time app registration (shared/cg-config.js, key "time")
+  ModelId:
+    Type: String
+    Default: au.anthropic.claude-sonnet-4-6
+    Description: Bedrock inference profile. au. keeps the data in Australian regions.
+  AllowedOrigin:
+    Type: String
+    Default: https://conceptgrouppng.github.io
+    Description: The web address CG HUBS is served from (no trailing slash)
+
+Resources:
+  AppraisalRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: InvokeClaudeAU
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: bedrock:InvokeModel
+                Resource:
+                  - !Sub arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/*
+                  - arn:aws:bedrock:ap-southeast-2::foundation-model/anthropic.*
+                  - arn:aws:bedrock:ap-southeast-4::foundation-model/anthropic.*
+                  - arn:aws:bedrock:ap-southeast-6::foundation-model/anthropic.*
+
+  AppraisalLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${AWS::StackName}
+      RetentionInDays: 14
+
+  AppraisalFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: AppraisalLogs
+    Properties:
+      FunctionName: !Ref AWS::StackName
+      Runtime: python3.12
+      Handler: index.handler
+      Timeout: 60
+      MemorySize: 256
+      Role: !GetAtt AppraisalRole.Arn
+      Environment:
+        Variables:
+          MODEL_ID: !Ref ModelId
+      Code:
+        ZipFile: |
+          import json, os, base64, boto3
+          br = boto3.client("bedrock-runtime")
+          MODEL = os.environ["MODEL_ID"]
+          SYSTEM = ("You appraise timesheets for payroll at Concept Group companies in Papua New Guinea. "
+                    "Use only the figures given; never invent or recalculate a value. Hours written like 9:30.")
+          def reply(code, body):
+              return {"statusCode": code, "headers": {"Content-Type": "application/json"}, "body": json.dumps(body)}
+          def handler(event, context):
+              try:
+                  raw = event.get("body") or "{}"
+                  if event.get("isBase64Encoded"): raw = base64.b64decode(raw)
+                  req = json.loads(raw)
+                  text = str(req["text"])[:120000]
+                  task = str(req.get("instructions") or "Appraise these timesheets.")[:8000]
+                  res = br.converse(
+                      modelId=MODEL,
+                      system=[{"text": SYSTEM}],
+                      messages=[{"role": "user", "content": [{"text": task + "\n\n" + text}]}],
+                      toolConfig={"tools": [{"toolSpec": {"name": "record_findings",
+                                  "description": "Record the appraisal",
+                                  "inputSchema": {"json": req["schema"]}}}],
+                                  "toolChoice": {"tool": {"name": "record_findings"}}},
+                      inferenceConfig={"maxTokens": 2500, "temperature": 0})
+                  fields = next((c["toolUse"]["input"] for c in res["output"]["message"]["content"] if "toolUse" in c), None)
+                  u = res.get("usage", {})
+                  print(json.dumps({"appraise": True, "in": u.get("inputTokens"), "out": u.get("outputTokens")}))
+                  return reply(200, {"fields": fields, "model": MODEL,
+                                     "usage": {"input": u.get("inputTokens"), "output": u.get("outputTokens")}})
+              except KeyError as e:
+                  return reply(400, {"error": f"missing {e}"})
+              except Exception as e:
+                  print("ERROR", type(e).__name__, str(e)[:500])
+                  return reply(500, {"error": f"{type(e).__name__}: {str(e)[:300]}"})
+
+  AppraisalApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: !Sub ${AWS::StackName}-api
+      ProtocolType: HTTP
+      CorsConfiguration:
+        AllowOrigins: [ !Ref AllowedOrigin ]
+        AllowMethods: [ POST, OPTIONS ]
+        AllowHeaders: [ authorization, content-type ]
+        MaxAge: 3600
+
+  AppraisalAuthorizer:
+    Type: AWS::ApiGatewayV2::Authorizer
+    Properties:
+      ApiId: !Ref AppraisalApi
+      Name: EntraIdToken
+      AuthorizerType: JWT
+      IdentitySource: [ $request.header.Authorization ]
+      JwtConfiguration:
+        Audience: [ !Ref ClientId ]
+        Issuer: !Sub https://login.microsoftonline.com/${TenantId}/v2.0
+
+  AppraisalIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref AppraisalApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt AppraisalFunction.Arn
+      PayloadFormatVersion: "2.0"
+      TimeoutInMillis: 30000
+
+  AppraisalRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref AppraisalApi
+      RouteKey: POST /appraise
+      AuthorizationType: JWT
+      AuthorizerId: !Ref AppraisalAuthorizer
+      Target: !Sub integrations/${AppraisalIntegration}
+
+  AppraisalStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref AppraisalApi
+      StageName: $default
+      AutoDeploy: true
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 5
+        ThrottlingRateLimit: 1
+
+  AppraisalPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref AppraisalFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${AppraisalApi}/*/*/appraise
+
+Outputs:
+  AppraiseUrl:
+    Description: Put this in shared/cg-config.js as appraisalApi on the "time" entry
+    Value: !Sub https://${AppraisalApi}.execute-api.${AWS::Region}.amazonaws.com/appraise
