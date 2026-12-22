@@ -4294,10 +4294,44 @@ function renderPayrollComingSoonTab(key){
   `;
 }
 
+/* Time & Attendance: one Pay Group choice for every Tab on the page
+   (Time Entry, Daily Report, Attendance, Time Exceptions; Upload
+   Timesheets uses it as the Pay Group for anyone it adds). "" = all
+   Pay Groups, "-" = Employees with no Pay Group. Remembered in this
+   browser. */
+let taPayGroup = (() => { try{ return localStorage.getItem("cgTime.taPayGroup") || ""; }catch(e){ return ""; } })();
+function setTaPayGroup(code){
+  taPayGroup = String(code||"").toUpperCase();
+  try{ localStorage.setItem("cgTime.taPayGroup", taPayGroup); }catch(e){}
+}
+function inTaPayGroup(emp){
+  if(!taPayGroup) return true;
+  const pg = String((emp.fields||{}).PayGroup||"").trim().toUpperCase();
+  return taPayGroup === "-" ? !pg : pg === taPayGroup;
+}
+function taPayGroupBarHtml(){
+  const active = allEmployees.filter(e => e.fields.IsActive !== false);
+  const labels = {}; allPayGroups.forEach(g => { if(g.fields.Title) labels[String(g.fields.Title).toUpperCase()] = g.fields.Label || ""; });
+  const codes = [...new Set(allPayGroups.filter(g => g.fields.IsActive !== false).map(g => String(g.fields.Title||"").toUpperCase())
+    .concat(active.map(e => String(e.fields.PayGroup||"").trim().toUpperCase())).filter(Boolean))].sort();
+  const count = c => active.filter(e => String(e.fields.PayGroup||"").trim().toUpperCase() === c).length;
+  const noPg = active.filter(e => !String(e.fields.PayGroup||"").trim()).length;
+  if(taPayGroup && taPayGroup !== "-" && !codes.includes(taPayGroup)) setTaPayGroup("");
+  const opts = `<option value="">All Pay Groups (${active.length})</option>` +
+    codes.map(c => `<option value="${esc(c)}" ${c === taPayGroup ? "selected" : ""}>${esc(c)}${labels[c] && labels[c] !== c ? " — " + esc(labels[c]) : ""} (${count(c)})</option>`).join("") +
+    (noPg ? `<option value="-" ${taPayGroup === "-" ? "selected" : ""}>No Pay Group (${noPg})</option>` : "");
+  return `
+    <div class="filter-bar payroll-sel">
+      <div class="filter-field"><label>Pay Group</label><select id="taPgSel">${opts}</select></div>
+      <div class="pay-note" style="align-self:flex-end;padding-bottom:8px;">used on every Time &amp; Attendance tab</div>
+    </div>`;
+}
+
 function renderEmployeesHub(){
   clearOtherTabPages("view-employees");
   const container = document.getElementById("view-employees");
   container.innerHTML = `
+    ${taPayGroupBarHtml()}
     <div class="subtabs">
       ${EMPLOYEES_TABS.map(t => `<button class="subtab ${employeesActiveTab===t.key?'active':''}" data-emp-tab="${t.key}">${esc(t.label)}</button>`).join("")}
     </div>
@@ -4310,6 +4344,10 @@ function renderEmployeesHub(){
       employeesActiveTab = nextTab;
       renderEmployeesHub();
     });
+  });
+  document.getElementById("taPgSel").addEventListener("change", e => {
+    setTaPayGroup(e.target.value);
+    renderEmployeesHub();
   });
   const active = EMPLOYEES_TABS.find(t => t.key === employeesActiveTab) || EMPLOYEES_TABS[0];
   active.render();
@@ -4843,7 +4881,7 @@ function timeEntryRowAnomaly(employee, dateStr, rec){
 
 function renderEmployeeTimeEntryTab(){
   const container = document.getElementById("empTabContent");
-  const activeEmployees = allEmployees.filter(e => e.fields.IsActive !== false)
+  const activeEmployees = allEmployees.filter(e => e.fields.IsActive !== false && inTaPayGroup(e))
     .slice().sort((a,b)=>(a.fields.Title||"").localeCompare(b.fields.Title||""));
   const periods = periodsNewestFirst();
 
@@ -4870,7 +4908,7 @@ function renderEmployeeTimeEntryTab(){
   });
 
   if(!activeEmployees.length){
-    document.getElementById("teModeBody").innerHTML = `<div class="panel"><div style="font-size:12px;color:var(--ink-muted);">No active Employees on file yet — add one under Employees first.</div></div>`;
+    document.getElementById("teModeBody").innerHTML = `<div class="panel"><div style="font-size:12px;color:var(--ink-muted);">${taPayGroup ? `No active Employees in ${taPayGroup === "-" ? "no Pay Group" : esc(taPayGroup)} — choose another Pay Group above.` : "No active Employees on file yet — add one under Setup &rarr; Employees first."}</div></div>`;
     return;
   }
   if(!periods.length){
@@ -4883,7 +4921,7 @@ function renderEmployeeTimeEntryTab(){
     return;
   }
 
-  if(!etFilters.employeeNumber) etFilters.employeeNumber = activeEmployees[0].fields.EmployeeNumber;
+  if(!etFilters.employeeNumber || !activeEmployees.some(e => e.fields.EmployeeNumber === etFilters.employeeNumber)) etFilters.employeeNumber = activeEmployees[0].fields.EmployeeNumber;
   if(!etFilters.periodKey || !findPeriodByKey(etFilters.periodKey)) etFilters.periodKey = defaultPeriodKey(periods);
 
   const employeeOptions = activeEmployees.map(e => `<option value="${esc(e.fields.EmployeeNumber)}">${esc(e.fields.Title)} (${esc(e.fields.EmployeeNumber)})</option>`).join("");
@@ -5562,8 +5600,8 @@ function renderTimesheetUploadBody(){
   let p = timesheetUploadPlan();
   // Defaults for each Employee# not yet in CG Time (kept as the person edits them).
   // Ticked to Add by default — the Import confirmation lists them by name first.
-  const firstPayGroup = (allPayGroups.filter(g => g.fields.IsActive !== false)
-    .sort((a,b)=>(a.fields.Title||"").localeCompare(b.fields.Title||""))[0] || { fields: {} }).fields.Title || "";
+  const firstPayGroup = (taPayGroup && taPayGroup !== "-") ? taPayGroup : ((allPayGroups.filter(g => g.fields.IsActive !== false)
+    .sort((a,b)=>(a.fields.Title||"").localeCompare(b.fields.Title||""))[0] || { fields: {} }).fields.Title || "");
   let addedDefaults = false;
   p.unknownEmployees.forEach(u => {
     if(!tsUpload.newEmps[u.employeeNumber]){
@@ -5773,7 +5811,7 @@ async function importTimesheetUpload(){
 let dailyReportFilters = { workDate: "" };
 
 function dailyReportRowsForDate(dateStr){
-  const activeEmployees = allEmployees.filter(e => e.fields.IsActive !== false && isTimeTracked(e))
+  const activeEmployees = allEmployees.filter(e => e.fields.IsActive !== false && isTimeTracked(e) && inTaPayGroup(e))
     .slice().sort((a,b)=>(a.fields.Title||"").localeCompare(b.fields.Title||""));
   return activeEmployees.map(emp => {
     const rec = findTimeRecord(emp.fields.EmployeeNumber, dateStr);
@@ -6000,7 +6038,7 @@ function attendanceStatusForDay(employee, dateStr, record, todayD){
 }
 
 function computeAttendanceForPeriod(period){
-  const activeEmployees = allEmployees.filter(e => e.fields.IsActive !== false && isTimeTracked(e))
+  const activeEmployees = allEmployees.filter(e => e.fields.IsActive !== false && isTimeTracked(e) && inTaPayGroup(e))
     .slice().sort((a,b)=>(a.fields.Title||"").localeCompare(b.fields.Title||""));
   const days = dateRangeArray((period.fields.PPEStart||"").slice(0,10), (period.fields.PPEEnd||"").slice(0,10));
   const todayD = todayStr();
@@ -6117,7 +6155,7 @@ function renderAttendanceBody(){
   }
   const { days, rows } = computeAttendanceForPeriod(period);
   if(!rows.length){
-    body.innerHTML = `<div class="panel"><div style="font-size:12px;color:var(--ink-muted);">No active Employees on file yet — add one under Employees first.</div></div>`;
+    body.innerHTML = `<div class="panel"><div style="font-size:12px;color:var(--ink-muted);">${taPayGroup ? `No active Employees in ${taPayGroup === "-" ? "no Pay Group" : esc(taPayGroup)} — choose another Pay Group above.` : "No active Employees on file yet — add one under Setup &rarr; Employees first."}</div></div>`;
     return;
   }
   const WEEKDAY1 = ["S","M","T","W","T","F","S"];
@@ -6234,7 +6272,7 @@ function renderTimeExceptionsBody(){
   body.innerHTML = `
     <div class="panel">
       <h3><span>&#9888;</span>Time Exceptions</h3>
-      <div class="panel-sub" style="margin-bottom:10px;">Absences, late arrivals, missed clock-outs, and unclosed/out-of-order breaks &mdash; computed fresh from CG_EmployeeTimeRecords every time, nothing stored separately (unlike the Timesheets Exceptions tab's CG_ExceptionsQueue). Scope: ${esc(scopeLabel)}. Click an exception to jump straight to that day in Time Entry.</div>
+      <div class="panel-sub" style="margin-bottom:10px;">Absences, late arrivals, missed clock-outs, and unclosed/out-of-order breaks &mdash; computed fresh from CG_EmployeeTimeRecords every time, nothing stored separately (unlike the Timesheets Exceptions tab's CG_ExceptionsQueue). Scope: ${esc(scopeLabel)}${taPayGroup ? ` &middot; Pay Group ${esc(taPayGroup === "-" ? "none" : taPayGroup)}` : ""}. Click an exception to jump straight to that day in Time Entry.</div>
       <div class="filter-bar" style="margin-bottom:12px;">
         <div class="filter-field"><label>Type</label>
           <select id="texType">
