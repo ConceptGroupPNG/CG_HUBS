@@ -124,7 +124,9 @@ $admins = Read-Host "Email addresses to ADD to $AdminGroup, separated by ; (or j
 foreach ($e in ($admins -split "[;, ]+" | Where-Object { $_ -match "@" })) {
     # By sign-in name: -EmailAddress fails for some accounts with
     # "The type of data at position ... is different than the one expected".
-    try { Add-PnPGroupMember -Group $AdminGroup -LoginName "i:0#.f|membership|$($e.Trim().ToLower())" | Out-Null; Ok "  $e" }
+    # The same error comes when the person has never been on this site, so
+    # make SharePoint look them up first (New-PnPUser = "ensure user").
+    try { $u = New-PnPUser -LoginName $e.Trim().ToLower(); Add-PnPGroupMember -Group $AdminGroup -LoginName $u.LoginName | Out-Null; Ok "  $e" }
     catch { Write-Host "  !!  Couldn't add $e - $($_.Exception.Message)" -ForegroundColor Red }
 }
 $g = Get-PnPGroup -Identity $AdminGroup
@@ -182,7 +184,7 @@ function Lock-List($listName, $people) {
     foreach ($id in $others) { $list.RoleAssignments.GetByPrincipalId($id).DeleteObject() }
     if ($others.Count) { $ctx.ExecuteQuery() }
     foreach ($e in $people) {
-        try { Set-PnPListPermission -Identity $listName -User "i:0#.f|membership|$e" -AddRole "Contribute" | Out-Null; Note "  $e" }
+        try { $u = New-PnPUser -LoginName $e; Set-PnPListPermission -Identity $listName -User $u.LoginName -AddRole "Contribute" | Out-Null; Note "  $e" }
         catch { Write-Host "  !!  Couldn't give $e access - $($_.Exception.Message)" -ForegroundColor Red }
     }
 }
