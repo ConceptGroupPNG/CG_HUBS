@@ -59,7 +59,7 @@ const CG_APPS = [
     // "Appraise timesheets" on Payroll -> Hours - the AppraiseUrl of the
     // cg-time-appraisal stack in AWS (aws/cg-time-appraisal). Leave "" to
     // run only the checks, without Claude's written appraisal.
-    appraisalApi: "" },
+    appraisalApi: "https://lardj55v62.execute-api.ap-southeast-2.amazonaws.com/appraise" },
 
   { key: "mobile",     folder: "mobile/",     name: "Concept Time Mobile", unit: "Log consulting & support time",
     site: "/sites/CG_Time",        clientId: "ec5454e0-c794-419b-9ec9-464e9917ef3c", status: "on", group: "7da2e0cc-3717-43bf-a9d1-93c21fe8397a" /* CG Mobile Apps */, badge: "preview", device: "mobile" },
