@@ -13,6 +13,7 @@
 <script src="timesheet-import.js"></script>
 <script src="timetarget-emf.js"></script>
 <script src="payroll-approval.js"></script>
+<script src="paygroup-access.js"></script>
 <script src="timesheet-appraisal.js"></script>
 <script src="timesheet-appraisal-ui.js"></script>
 <script src="../shared/png-payroll-rules.js"></script>
@@ -2931,7 +2932,7 @@ function payGroupSaveError(err){
    DRW = Driftwood) — used on Employees and carried through to the
    Payroll export, never interpreted further by CG Time itself.
    ============================================================ */
-const PG_ROW_COLS = "1fr 1.5fr 1.2fr 2fr 1.8fr 1.1fr .8fr .9fr";
+const PG_ROW_COLS = ".8fr 1.3fr 1.1fr 1.8fr 1.5fr 1.8fr 1fr .7fr .9fr";
 function renderPayGroupsTab(){
   const container = document.getElementById("empTabContent");
   const sorted = allPayGroups.slice().sort((a,b)=>(a.fields.Title||"").localeCompare(b.fields.Title||""));
@@ -2944,20 +2945,22 @@ function renderPayGroupsTab(){
         <div>${esc(f.Label||"—")}</div>
         <div><select class="pg-country" data-pg-id="${esc(g.id)}" title="Which country's public holidays apply to this Pay Group's Employees">${payGroupCountryOptionsHtml(f.Country)}</select></div>
         <div><input type="text" class="pg-approvers" data-pg-id="${esc(g.id)}" value="${esc(PayrollApproval.formatApprovers(f.Approvers))}" placeholder="name@concept.com.pg; …" title="Who may approve this Pay Group's timesheets, download its Payroll CSV and close its Pay Period — email addresses, separated by ; or ," style="width:100%;box-sizing:border-box;font-size:12px;padding:5px 7px;border:1px solid var(--hairline);border-radius:6px;"></div>
-        <div><input type="text" class="pg-paymaster" data-pg-id="${esc(g.id)}" value="${esc(PayrollApproval.formatApprovers(f.PayMaster))}" placeholder="name@concept.com.pg" title="Who prepares this Pay Group's payroll (email address) — usually not one of its approvers" style="width:100%;box-sizing:border-box;font-size:12px;padding:5px 7px;border:1px solid var(--hairline);border-radius:6px;">${payMasterOverlap(f) ? `<div style="font-size:10.5px;color:var(--status-warning);margin-top:3px;" title="The same person both prepares and approves this Pay Group's payroll. Allowed, but two different people is safer.">&#9888; also an approver</div>` : ""}</div>
+        <div><input type="text" class="pg-paymaster" data-pg-id="${esc(g.id)}" value="${esc(PayrollApproval.formatApprovers(f.PayMaster))}" placeholder="name@concept.com.pg" title="The one person responsible for this Pay Group's payroll (email address). They can open and change its pay lists." style="width:100%;box-sizing:border-box;font-size:12px;padding:5px 7px;border:1px solid var(--hairline);border-radius:6px;">${payMasterOverlap(f) ? `<div style="font-size:10.5px;color:var(--status-warning);margin-top:3px;" title="The same person both prepares and approves this Pay Group's payroll. Allowed, but two different people is safer.">&#9888; also an approver</div>` : ""}</div>
+        <div><input type="text" class="pg-officers" data-pg-id="${esc(g.id)}" value="${esc(PayrollApproval.formatApprovers(f.PayrollOfficers))}" placeholder="name@…; …" title="Who else prepares this Pay Group's payroll with the Pay Master (email addresses, separated by ; or ,). They can open and change its pay lists." style="width:100%;box-sizing:border-box;font-size:12px;padding:5px 7px;border:1px solid var(--hairline);border-radius:6px;"></div>
         <div><select class="pg-overtime" data-pg-id="${esc(g.id)}" title="Approved only: hours past the overtime threshold are paid as overtime only once approved. Not paid: every hour is paid at the ordinary rate.">${["Approved only","Not paid"].map(o => `<option ${o===(f.Overtime === "Not paid" ? "Not paid" : "Approved only")?"selected":""}>${o}</option>`).join("")}</select></div>
         <div class="res-active ${active?"yes":"no"}">${active?"Active":"Inactive"}</div>
         <div><button class="admin-toggle ${active?"deactivate":"activate"}" data-toggle-id="${esc(g.id)}" data-next="${active?"false":"true"}">${active?"Deactivate":"Activate"}</button></div>
+        ${active ? `<div class="pg-access" data-pg-access="${esc(g.id)}" style="grid-column:1 / -1;font-size:11px;color:var(--ink-muted);padding-top:2px;">Pay list access: checking&hellip;</div>` : ""}
       </div>
     `;
   }).join("");
   container.innerHTML = `
     <div class="panel" style="margin-bottom:16px;">
       <h3><span>&#127970;</span>Pay Groups</h3>
-      <div class="panel-sub">The legal entities Employees are paid under &mdash; e.g. IVA (Ivalisa Investment), CS (Concept Software), DRW (Driftwood). Add a row here whenever a new Pay Group is needed; no code change required. Writes straight to CG_PayGroups. Country decides which public holidays (from PSP HUB) apply to the Pay Group's Employees &mdash; blank means Papua New Guinea; changing it saves straight away. Payroll approvers (email addresses) are the only people who can approve the Pay Group's timesheets on Payroll &rarr; Hours, download its Payroll CSV and close its Pay Period. The Pay Master (email address) prepares the Pay Group's payroll &mdash; usually a different person from the approvers. Overtime: <b>Approved only</b> pays hours past the overtime threshold as overtime only once approved; <b>Not paid</b> pays every hour at the ordinary rate. After changing a Pay Master or approvers, run setup/Setup-Payroll.ps1 again so the Pay Group's pay lists are locked to the right people. Changes save when you leave the box.</div>
+      <div class="panel-sub">The legal entities Employees are paid under &mdash; e.g. IVA (Ivalisa Investment), CS (Concept Software), DRW (Driftwood). Add a row here whenever a new Pay Group is needed; no code change required. Writes straight to CG_PayGroups. Country decides which public holidays (from PSP HUB) apply to the Pay Group's Employees &mdash; blank means Papua New Guinea; changing it saves straight away. Payroll approvers (email addresses) are the only people who can approve the Pay Group's timesheets on Payroll &rarr; Hours, download its Payroll CSV and close its Pay Period. The Pay Master (one email address) is the person responsible for the Pay Group's payroll; Payroll Officers (any number) prepare it with them. Overtime: <b>Approved only</b> pays hours past the overtime threshold as overtime only once approved; <b>Not paid</b> pays every hour at the ordinary rate. Pay Master, Payroll Officers and approvers are the only people (with the CG Time Payroll Admins) who can open the Pay Group's pay lists: CG Time updates that access as soon as they're changed here, when a Payroll Admin makes the change. Run setup/Setup-Payroll.ps1 only when you add a Pay Group. Changes save when you leave the box.</div>
     </div>
     <div class="res-table-wrap" style="margin-bottom:16px;">
-      <div class="admin-row head" style="grid-template-columns:${PG_ROW_COLS};"><div>Code</div><div>Label</div><div>Country (holidays)</div><div>Payroll approvers</div><div>Pay Master</div><div>Overtime</div><div>Status</div><div></div></div>
+      <div class="admin-row head" style="grid-template-columns:${PG_ROW_COLS};"><div>Code</div><div>Label</div><div>Country (holidays)</div><div>Payroll approvers</div><div>Pay Master</div><div>Payroll Officers</div><div>Overtime</div><div>Status</div><div></div></div>
       ${rows || `<div style="padding:16px 18px;font-size:12px;color:var(--ink-muted);">No Pay Groups on file yet in CG_PayGroups &mdash; add the first one below (e.g. IVA).</div>`}
     </div>
     <div class="panel">
@@ -2988,7 +2991,11 @@ function renderPayGroupsTab(){
   container.querySelectorAll(".pg-paymaster[data-pg-id]").forEach(inp => {
     inp.addEventListener("change", () => savePayGroupPayMaster(inp.getAttribute("data-pg-id"), inp.value));
   });
+  container.querySelectorAll(".pg-officers[data-pg-id]").forEach(inp => {
+    inp.addEventListener("change", () => savePayGroupPeople(inp.getAttribute("data-pg-id"), "PayrollOfficers", inp.value, "Payroll Officers"));
+  });
   document.getElementById("pgAddBtn").addEventListener("click", addPayGroup);
+  showPayGroupAccessStatus(sorted.filter(g => g.fields.IsActive !== false));
 }
 
 async function savePayGroupCountry(itemId, code){
@@ -3016,8 +3023,9 @@ async function savePayGroupApprovers(itemId, text){
   try{
     await graphUpdateItem("CG_PayGroups", itemId, { Approvers: tidy });
     allPayGroups = await fetchAllListItems("CG_PayGroups");
+    const access = await syncPayGroupAccessSafe(itemId);
     renderPayGroupsTab();
-    reportRowMsg(document.getElementById("pgAddMsg"), tidy ? "Payroll approvers saved." : "Payroll approvers cleared — nobody can approve this Pay Group until some are added.", false);
+    reportRowMsg(document.getElementById("pgAddMsg"), (tidy ? "Payroll approvers saved." : "Payroll approvers cleared — nobody can approve this Pay Group until some are added.") + access.text, access.warn);
   }catch(err){
     console.error(err);
     renderPayGroupsTab();
@@ -3060,12 +3068,132 @@ async function savePayGroupPayMaster(itemId, text){
   try{
     await graphUpdateItem("CG_PayGroups", itemId, { PayMaster: tidy });
     allPayGroups = await fetchAllListItems("CG_PayGroups");
+    const access = await syncPayGroupAccessSafe(itemId);
     renderPayGroupsTab();
-    reportRowMsg(document.getElementById("pgAddMsg"), tidy ? "Pay Master saved." : "Pay Master cleared.", false);
+    reportRowMsg(document.getElementById("pgAddMsg"), (tidy ? "Pay Master saved." : "Pay Master cleared.") + access.text, access.warn);
   }catch(err){
     console.error(err);
     renderPayGroupsTab();
     reportRowMsg(document.getElementById("pgAddMsg"), `Couldn't save the Pay Master — ${payGroupSaveError(err)}`, true);
+  }
+}
+
+// Payroll Officers (CG_PayGroups.PayrollOfficers): prepare the payroll
+// with the Pay Master. Email addresses, same format as Approvers.
+async function savePayGroupPeople(itemId, field, text, label){
+  const raw = String(text||"").trim();
+  const tidy = PayrollApproval.formatApprovers(raw);
+  if(raw && !tidy){
+    renderPayGroupsTab();
+    reportRowMsg(document.getElementById("pgAddMsg"), `${label} must be email addresses, e.g. name@concept.com.pg — separate more than one with ; or ,`, true);
+    return;
+  }
+  try{
+    await graphUpdateItem("CG_PayGroups", itemId, { [field]: tidy });
+    allPayGroups = await fetchAllListItems("CG_PayGroups");
+    const access = await syncPayGroupAccessSafe(itemId);
+    renderPayGroupsTab();
+    reportRowMsg(document.getElementById("pgAddMsg"), `${label} ${tidy ? "saved" : "cleared"}.` + access.text, access.warn);
+  }catch(err){
+    console.error(err);
+    renderPayGroupsTab();
+    const msg = new RegExp(`Field '${field}' is not recognized`, "i").test(err.message||"")
+      ? `the CG_PayGroups list has no ${field} column yet. Run setup/Setup-Payroll.ps1 once (see the pull request), then try again.`
+      : payGroupSaveError(err);
+    reportRowMsg(document.getElementById("pgAddMsg"), `Couldn't save the ${label} — ${msg}`, true);
+  }
+}
+
+/* ---------- Pay list access (see paygroup-access.js) ------------------
+   SharePoint group "CG Time <code> Payroll" = Pay Master + Payroll
+   Officers + Approvers. Changed through SharePoint's own REST API with
+   the signed-in person's rights (needs the AllSites.FullControl
+   SharePoint permission on the CG Time app registration, granted once). */
+const TIME_SITE_URL = `https://${TIME_SITE_HOST}${TIME_SITE_PATH}`;
+async function spAccessToken(){
+  const t = await CG.auth.tokenFor([`https://${TIME_SITE_HOST}/AllSites.FullControl`]);
+  if(!t) throw Object.assign(new Error("CG Time hasn't been given permission to manage SharePoint groups yet (SharePoint AllSites.FullControl on the CG Time app registration, granted once by an admin)."), { code: "consent" });
+  return t;
+}
+async function spRest(method, path, body){
+  const token = await spAccessToken();
+  const res = await fetch(`${TIME_SITE_URL}/_api/${path}`, {
+    method,
+    headers: { "Authorization": `Bearer ${token}`, "Accept": "application/json;odata=nometadata", "Content-Type": "application/json;odata=nometadata" },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if(!res.ok){
+    const t = await res.text().catch(() => "");
+    let m = t; try{ const j = JSON.parse(t); m = (j["odata.error"] && j["odata.error"].message && j["odata.error"].message.value) || (j.error && j.error.message) || t; }catch(e){}
+    throw Object.assign(new Error(String(m || res.status).slice(0, 300)), { status: res.status });
+  }
+  return res.status === 204 ? null : res.json().catch(() => null);
+}
+const spQuote = s => String(s).replace(/'/g, "''");
+async function payGroupGroupMembers(code){
+  const name = PayGroupAccess.groupName(code);
+  try{
+    const d = await spRest("GET", `web/sitegroups/getbyname('${encodeURIComponent(spQuote(name))}')/users?$select=LoginName,Email`);
+    return d.value || [];
+  }catch(err){
+    if(err.status === 404 || /cannot be found|does not exist/i.test(err.message)) throw Object.assign(new Error(`the SharePoint group "${name}" isn't there yet — run setup/Setup-Payroll.ps1 once for this Pay Group.`), { code: "nogroup" });
+    throw err;
+  }
+}
+// Makes the group's members exactly the people on the Pay Group row.
+async function syncPayGroupAccess(pgItem){
+  const code = pgItem.fields.Title;
+  const name = PayGroupAccess.groupName(code);
+  const d = PayGroupAccess.diff(await payGroupGroupMembers(code), PayGroupAccess.wanted(pgItem.fields));
+  for(const e of d.add){
+    await spRest("POST", "web/ensureuser", { logonName: e });
+    await spRest("POST", `web/sitegroups/getbyname('${encodeURIComponent(spQuote(name))}')/users`, { LoginName: PayGroupAccess.loginOf(e) });
+  }
+  for(const r of d.remove){
+    await spRest("POST", `web/sitegroups/getbyname('${encodeURIComponent(spQuote(name))}')/users/removeByLoginName(@v)?@v='${encodeURIComponent(spQuote(r.loginName))}'`);
+  }
+  return d;
+}
+function payGroupAccessError(err, code){
+  if(err.code === "consent" || err.code === "nogroup") return err.message;
+  if(err.status === 401 || err.status === 403) return `only CG Time Payroll Admins can change who can open ${code}'s pay lists — ask one to open Setup → Pay Groups and click Fix.`;
+  return err.message || String(err);
+}
+// After a save: { text, warn } to add to the message.
+async function syncPayGroupAccessSafe(itemId){
+  const pg = allPayGroups.find(g => g.id === itemId);
+  if(!pg || pg.fields.IsActive === false) return { text: "", warn: false };
+  try{
+    const d = await syncPayGroupAccess(pg);
+    const n = d.add.length + d.remove.length;
+    return { text: n ? ` Access to ${pg.fields.Title}'s pay lists updated (${[d.add.length ? `${d.add.length} added` : "", d.remove.length ? `${d.remove.length} removed` : ""].filter(Boolean).join(", ")}).` : "", warn: false };
+  }catch(err){
+    console.error(err);
+    return { text: ` But access to ${pg.fields.Title}'s pay lists wasn't updated: ${payGroupAccessError(err, pg.fields.Title)}`, warn: true };
+  }
+}
+// The "Pay list access" line under each Pay Group on Setup -> Pay Groups.
+async function showPayGroupAccessStatus(groups){
+  for(const g of groups){
+    const el = () => document.querySelector(`[data-pg-access="${CSS.escape(g.id)}"]`);
+    let html;
+    try{
+      const d = PayGroupAccess.diff(await payGroupGroupMembers(g.fields.Title), PayGroupAccess.wanted(g.fields));
+      const n = d.add.length + d.remove.length;
+      html = !n ? `<span style="color:var(--status-good);">&#10003; Pay list access matches the people above.</span>`
+        : `<span style="color:var(--status-warning);">&#9888; Pay list access is out of step: ${[d.add.length ? `${d.add.map(esc).join(", ")} can't open them yet` : "", d.remove.length ? `${d.remove.map(r => esc(r.email)).join(", ")} still can` : ""].filter(Boolean).join("; ")}.</span> <button class="print-btn pg-access-fix" data-pg-fix="${esc(g.id)}" style="padding:2px 8px;font-size:11px;">Fix</button>`;
+    }catch(err){
+      html = `<span style="color:var(--status-warning);">&#9888; Pay list access couldn't be checked: ${esc(payGroupAccessError(err, g.fields.Title))}</span>`;
+    }
+    const e = el(); if(!e) return;   // the tab was redrawn or left
+    e.innerHTML = html;
+    const fix = e.querySelector(".pg-access-fix");
+    if(fix) fix.addEventListener("click", async () => {
+      fix.disabled = true;
+      const r = await syncPayGroupAccessSafe(g.id);
+      renderPayGroupsTab();
+      reportRowMsg(document.getElementById("pgAddMsg"), r.warn ? r.text.trim() : `${g.fields.Title}: pay list access updated.${r.text}`, r.warn);
+    });
   }
 }
 
@@ -6375,6 +6503,22 @@ function currentUserEmail(){
   return acc ? String(acc.username || "").toLowerCase() : "";
 }
 
+// The time records behind a Pay Group's hours this period.
+function payrollRecordsFor(period, rows){
+  const ppStart = (period.fields.PPEStart||"").slice(0,10), ppEnd = (period.fields.PPEEnd||"").slice(0,10);
+  const nos = new Set(rows.map(r => String(r.employee.fields.EmployeeNumber||"").toLowerCase()));
+  return allEmployeeTimeRecords.filter(r => { const d = (r.fields.WorkDate||"").slice(0,10); return d >= ppStart && d <= ppEnd && nos.has(String(r.fields.EmployeeNumber||"").toLowerCase()); });
+}
+// Approving timesheets you prepared yourself: allowed, but flagged.
+function preparedByMeNote(period, s){
+  const me = currentUserEmail();
+  const n = PayGroupAccess.preparedBy(payrollRecordsFor(period, s.rows), me);
+  const role = s.pgItem && PayGroupAccess.isPreparer(s.pgItem.fields, me);
+  if(!n && !role) return "";
+  return n ? `You entered or changed ${n} of these day${n===1?"":"s"} yourself` + (role ? `, and you're one of ${s.code}'s preparers (Pay Master / Payroll Officer)` : "") + ". You can still approve, but a second person checking is safer."
+    : `You're one of ${s.code}'s preparers (Pay Master / Payroll Officer). You can still approve, but a second person checking is safer.`;
+}
+
 // Everything the Payroll tab needs to know about one Pay Group this period.
 function payrollGroupState(period, code){
   const { rows, salaried, grandTotal } = payrollSummaryForPeriod(periodKey(period), code);
@@ -6522,6 +6666,8 @@ function payrollGroupPanelHtml(period, s, setupMissing){
       notes.push(`<span class="pay-note">Only ${esc(s.code)}'s approvers can approve or close: ${esc(s.approvers.join(", "))}.</span>`);
     }else{
       if(s.status === "Pending" || s.status === "Changed"){
+        const mine = preparedByMeNote(period, s);
+        if(mine) notes.push(`<span class="pay-note warn">&#9888; ${esc(mine)}</span>`);
         const noHours = PayrollApproval.noHoursToPay(s.rows, s.grandTotal);
         buttons += `<button class="admin-submit" id="payApproveBtn"${((s.rows.length || s.salaried.length) && !s.duplicates.length && !noHours) ? "" : " disabled"}${noHours ? ` title="${esc(PayrollApproval.NO_HOURS_MESSAGE)}"` : ""}>&#10003; Approve ${esc(s.code)} timesheets</button>`;
         if(noHours) buttons += `<span class="pay-note">${esc(PayrollApproval.NO_HOURS_MESSAGE)}</span>`;
@@ -6594,7 +6740,9 @@ async function approvePayGroup(period, code){
     if(s.status === "Closed"){ renderEmployeePayrollBody(); return; }
     if(s.duplicates.length){ reportRowMsg(msgEl, `Can't approve — Employee # ${s.duplicates.join(", ")} is used by more than one Employee. Fix it in the CG_Employees list first.`, true); return; }
     if(PayrollApproval.noHoursToPay(s.rows, s.grandTotal)){ reportRowMsg(msgEl, PayrollApproval.NO_HOURS_MESSAGE, true); renderEmployeePayrollBody(); return; }
+    const mine = preparedByMeNote(period, s);
     const ok = await cgConfirm(
+      (mine ? `⚠ ${mine}\n\n` : "") +
       `Approve ${code}'s timesheets for ${periodLabel(period)}?\n\n` +
       `${s.rows.length} employee${s.rows.length===1?"":"s"} · ${s.grandTotal.toFixed(2)} hours to pay.` +
       (s.salaried.length ? ` ${s.salaried.length} salaried employee${s.salaried.length===1?"":"s"} not included (paid a straight salary).` : "") + `\n\n` +

@@ -10,15 +10,19 @@
 #       people you name (they can see and change every Pay Group's pay),
 #    4. for EVERY active Pay Group in CG_PayGroups, creates its pay lists -
 #       CG_Pay_<code>_Employees, _Items, _Loans, _Entries and _Leave -
-#       and LOCKS them
-#       so that only these can open them:
+#       and the SharePoint group "CG Time <code> Payroll", and LOCKS the
+#       lists so that only these can open them:
 #         - the CG Time Payroll Admins group (Full Control)
-#         - the Pay Group's Pay Master and Approvers (Contribute),
-#           as entered on CG Time -> Setup -> Pay Groups.
+#         - the "CG Time <code> Payroll" group (Contribute): the Pay
+#           Group's Pay Master, Payroll Officers and Approvers, as
+#           entered on CG Time -> Setup -> Pay Groups.
+#       The Pay Group's group is owned by CG Time Payroll Admins, so from
+#       then on CG Time itself keeps its members in step whenever a
+#       Payroll Admin changes those people - no need to run this again.
 #
-#  RUN IT AGAIN whenever you add a Pay Group or change a Pay Master or
-#  approver: it creates anything missing and resets each Pay Group's
-#  permissions to exactly the people listed. Nothing is ever deleted.
+#  RUN IT AGAIN whenever you ADD a Pay Group: it creates anything missing
+#  and resets each Pay Group's group to exactly the people listed.
+#  Nothing is ever deleted.
 #
 #  NEEDS: PowerShell 7 and PnP.PowerShell (the same set-up as before).
 #  If a step shows red text, stop and send Claude a screenshot.
@@ -108,6 +112,8 @@ else {
 # ---- 2. Overtime column on CG_PayGroups -------------------------------
 Write-Host ""; Write-Host "2. Overtime setting on Pay Groups" -ForegroundColor Cyan
 Ensure-Fields "CG_PayGroups" ([ordered]@{ Overtime = Pick "Overtime" @("Approved only","Not paid") "Approved only" })
+# Payroll Officers: prepare the pay with the Pay Master (email addresses)
+Ensure-Fields "CG_PayGroups" ([ordered]@{ PayrollOfficers = Note2 "PayrollOfficers" })
 # Westpac QuickPay details for the bank file (Payroll -> Bank File)
 Ensure-Fields "CG_PayGroups" ([ordered]@{
     BankUserName = Txt "BankUserName"; BankUserId = Txt "BankUserId"; BankDescription = Txt "BankDescription"
@@ -170,23 +176,43 @@ $leaveFields = [ordered]@{
     Opening = Num "Opening"; AsAt = Txt "AsAt"; Note = Txt "Note"
 }
 
-function Lock-List($listName, $people) {
+# The Pay Group's own SharePoint group, owned by the Payroll Admins (so
+# CG Time can change its members when a Payroll Admin is signed in), with
+# exactly the people listed on the Pay Group.
+function Ensure-PayGroupGroup($code, $people) {
+    $name = "CG Time $code Payroll"
+    $pgGroup = $null; try { $pgGroup = Get-PnPGroup -Identity $name -ErrorAction Stop } catch { $pgGroup = $null }
+    if ($pgGroup) { Skip "  SharePoint group $name" }
+    else { $pgGroup = New-PnPGroup -Title $name -Description "Can open and change $code's pay in CG Time. Members are kept in step by CG Time (Setup -> Pay Groups)."; Ok "  SharePoint group $name" }
+    Set-PnPGroup -Identity $name -Owner $AdminGroup | Out-Null
+    $have = @(Get-PnPGroupMember -Group $name | Where-Object { $_.LoginName -match "\|membership\|" })
+    foreach ($m in $have) {
+        $e = ($m.LoginName -split "\|")[-1].ToLower()
+        if ($people -notcontains $e) { Remove-PnPGroupMember -Group $name -LoginName $m.LoginName | Out-Null; Note "  removed $e" }
+    }
+    foreach ($e in $people) {
+        if (@($have | Where-Object { $_.LoginName.ToLower().EndsWith("|$e") }).Count) { continue }
+        try { $u = New-PnPUser -LoginName $e; Add-PnPGroupMember -Group $name -LoginName $u.LoginName | Out-Null; Note "  $e" }
+        catch { Write-Host "  !!  Couldn't add $e to $name - $($_.Exception.Message)" -ForegroundColor Red }
+    }
+    return $name
+}
+
+function Lock-List($listName, $pgGroupName) {
     $list = Get-PnPList -Identity $listName -Includes HasUniqueRoleAssignments
     if (-not $list.HasUniqueRoleAssignments) {
         Set-PnPList -Identity $listName -BreakRoleInheritance -CopyRoleAssignments:$false | Out-Null
     }
     Set-PnPListPermission -Identity $listName -Group $AdminGroup -AddRole "Full Control" | Out-Null
-    # Remove everyone else, then add exactly the people listed.
+    Set-PnPListPermission -Identity $listName -Group $pgGroupName -AddRole "Contribute" | Out-Null
+    # Remove everyone else (including people given access one by one before).
+    $keep = @($g.Id, (Get-PnPGroup -Identity $pgGroupName).Id)
     $ctx = Get-PnPContext
     $list = Get-PnPList -Identity $listName
     $ras = $list.RoleAssignments; $ctx.Load($ras); $ctx.ExecuteQuery()
-    $others = @($ras | Where-Object { $_.PrincipalId -ne $g.Id } | ForEach-Object { $_.PrincipalId })
+    $others = @($ras | Where-Object { $keep -notcontains $_.PrincipalId } | ForEach-Object { $_.PrincipalId })
     foreach ($id in $others) { $list.RoleAssignments.GetByPrincipalId($id).DeleteObject() }
     if ($others.Count) { $ctx.ExecuteQuery() }
-    foreach ($e in $people) {
-        try { $u = New-PnPUser -LoginName $e; Set-PnPListPermission -Identity $listName -User $u.LoginName -AddRole "Contribute" | Out-Null; Note "  $e" }
-        catch { Write-Host "  !!  Couldn't give $e access - $($_.Exception.Message)" -ForegroundColor Red }
-    }
 }
 
 $groups = @(Get-PnPListItem -List "CG_PayGroups" -PageSize 500 | Where-Object { $_["IsActive"] -ne $false })
@@ -194,22 +220,23 @@ foreach ($pg in $groups) {
     $code = ("" + $pg["Title"]).Trim().ToUpper() -replace "[^A-Z0-9]", ""
     if (-not $code) { continue }
     Write-Host ""; Write-Host "  Pay Group $code" -ForegroundColor Cyan
-    $people = @((("" + $pg["PayMaster"]) + ";" + ("" + $pg["Approvers"])) -split "[;, \r\n]+" |
+    $people = @((("" + $pg["PayMaster"]) + ";" + ("" + $pg["PayrollOfficers"]) + ";" + ("" + $pg["Approvers"])) -split "[;, \r\n]+" |
         Where-Object { $_ -match "@" } | ForEach-Object { $_.Trim().ToLower() } | Select-Object -Unique)
-    if (-not $people.Count) { Note "  No Pay Master or approvers set for $code yet - only $AdminGroup will have access." }
+    if (-not $people.Count) { Note "  No Pay Master, Payroll Officers or approvers set for $code yet - only $AdminGroup will have access." }
+    $pgGroupName = Ensure-PayGroupGroup $code $people
     foreach ($part in @(@("Employees", $empFields, "pay details: rate, tax, super, payment"),
                         @("Items", $itemFields, "recurring allowances and deductions"),
                         @("Loans", $loanFields, "staff loans being repaid"),
                         @("Entries", $entryFields, "one-off pay entries: overtime approved, one-off allowances and deductions, leave taken"),
                         @("Leave", $leaveFields, "opening leave balances"))) {
         $name = "CG_Pay_${code}_$($part[0])"
-        Ensure-List $name "CG Time payroll - $code $($part[2]) (Title = Employee number). Locked to the Pay Group's Pay Master, approvers and $AdminGroup."
+        Ensure-List $name "CG Time payroll - $code $($part[2]) (Title = Employee number). Locked to $AdminGroup and $pgGroupName."
         Ensure-Fields $name $part[1]
-        Lock-List $name $people
-        Ok "  $name locked to $AdminGroup + $($people.Count) people"
+        Lock-List $name $pgGroupName
+        Ok "  $name locked to $AdminGroup + $pgGroupName"
     }
 }
 
 Write-Host ""
 Write-Host "ALL DONE. Next: in CG Time -> Payroll -> Employee Pay, enter each Employee's pay details." -ForegroundColor Green
-Write-Host "Run this again whenever you add a Pay Group or change a Pay Master or approver." -ForegroundColor Green
+Write-Host "From now on CG Time keeps each Pay Group's access in step. Run this again only when you add a Pay Group." -ForegroundColor Green
