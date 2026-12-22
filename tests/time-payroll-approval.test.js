@@ -115,3 +115,11 @@ test("duplicate Employee#s are found, ignoring case and spaces", () => {
   assert.deepEqual(A.duplicateNumbers([E("CS0001"), E("CS0002")]), []);
   assert.deepEqual(A.duplicateNumbers(null), []);
 });
+
+test("a Pay Group with hourly Employees but no hours can't be approved", () => {
+  const rows = [{ employee: { fields: { EmployeeNumber: "XX001" } }, hours: 0, days: [] }];
+  assert.equal(A.noHoursToPay(rows, 0), true);
+  assert.equal(A.noHoursToPay(rows, 7.5), false);
+  assert.equal(A.noHoursToPay([], 0), false, "salaried-only Pay Groups are unaffected");
+  assert.match(A.NO_HOURS_MESSAGE, /upload the timesheets/);
+});

@@ -59,3 +59,15 @@ test("an ordinary fortnight has nothing to report, and the prompt says so", () =
   assert.match(p, /- none/);
   assert.ok(A.SCHEMA.required.includes("items"));
 });
+
+test("no timesheets loaded at all gives one finding, not one per Employee", () => {
+  const noDays = Array.from({ length: 40 }, (_, i) => ({ employeeNumber: "XX" + (100 + i), name: "Person " + i }));
+  const r = A.check(Object.assign({}, base, { rows: [], noDays }));
+  assert.equal(r.findings.length, 1);
+  assert.equal(r.findings[0].code, "no-timesheets");
+  assert.match(r.findings[0].detail, /none of the 40/);
+  assert.match(A.promptText(r), /- \[high\] No timesheets loaded/);
+  // Some days loaded: the ones without days are still named one by one.
+  const some = A.check(Object.assign({}, base, { rows: [{ employeeNumber: "XX001", name: "Ana", days: [day("2026-12-08", "08:00", "16:30", 0.5)] }], noDays: noDays.slice(0, 2) }));
+  assert.equal(some.findings.filter(f => f.code === "no-days").length, 2);
+});

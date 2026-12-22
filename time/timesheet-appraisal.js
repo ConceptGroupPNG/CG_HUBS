@@ -85,7 +85,14 @@
         if (pct >= L.changePct && Math.abs(diff) >= L.changeMin) add("low", "change", r, "", `${hm(hours)} this pay against ${hm(prev)} last pay (${diff > 0 ? "+" : "−"}${Math.round(pct)}%).`);
       }
     }
-    for (const r of input.noDays || []) add("medium", "no-days", r, "", "Active in this Pay Group but has no days in this Pay Period - leave, left, or timesheet missing?");
+    const noDays = input.noDays || [];
+    if (noDays.length && !(input.rows || []).length) {
+      // Nobody has any days: the timesheets haven't been loaded, not 40 separate problems.
+      findings.push({ severity: "high", code: "no-timesheets", employeeNumber: "", name: "", date: "",
+        detail: `No timesheets loaded for this Pay Period - none of the ${noDays.length} active hourly Employees has any days. Upload the timesheets, then appraise again.` });
+    } else {
+      for (const r of noDays) add("medium", "no-days", r, "", "Active in this Pay Group but has no days in this Pay Period - leave, left, or timesheet missing?");
+    }
     for (const r of input.salaried || []) {
       const h = r2((r.days || []).reduce((s, d) => s + (d.hours || 0), 0));
       if (h > 0) add("info", "salaried-hours", r, "", `Paid by salary; ${hm(h)} on ${r.days.length} day${r.days.length === 1 ? "" : "s"} recorded for attendance only (not paid by the hour).`);
@@ -138,7 +145,7 @@
       `Most hours: ${s.most.map(m => `${m.employeeNumber} ${m.name} ${hm(m.hours)}`).join("; ") || "-"}`,
       "", `Findings (${result.findings.length}):`,
     ];
-    for (const f of result.findings) lines.push(`- [${f.severity}] ${f.employeeNumber} ${f.name}: ${f.detail}`);
+    for (const f of result.findings) lines.push(`- [${f.severity}] ${f.employeeNumber ? f.employeeNumber + " " + f.name + ": " : ""}${f.detail}`);
     if (!result.findings.length) lines.push("- none");
     return lines.join("\n");
   }

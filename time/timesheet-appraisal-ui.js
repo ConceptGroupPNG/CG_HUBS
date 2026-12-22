@@ -162,6 +162,12 @@ async function runAppraisal(period, code){
   rerenderAppraisal(period, code);
 
   let ai = null, model = "";
+  const nothingLoaded = result.findings.some(f => f.code === "no-timesheets");
+  if(nothingLoaded){
+    payAppraisalRun = { key, state: "done", result, note: "No timesheets are loaded yet, so Claude wasn't asked. Upload them, then appraise again." };
+    rerenderAppraisal(period, code);
+    return;
+  }
   if(appraisalApiUrl()){
     try{
       const data = await askClaudeForAppraisal(result);
