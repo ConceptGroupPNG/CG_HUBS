@@ -11,6 +11,7 @@
 <script src="../shared/cg-config.js"></script>
 <script src="../shared/cg-core.js"></script>
 <script src="timesheet-import.js"></script>
+<script src="timetarget-emf.js"></script>
 <script src="payroll-approval.js"></script>
 <script src="timesheet-appraisal.js"></script>
 <script src="timesheet-appraisal-ui.js"></script>
@@ -5261,11 +5262,11 @@ function renderTimesheetUploadTab(){
   container.innerHTML = `
     <div class="panel" style="margin-bottom:16px;">
       <h3><span>&#128228;</span>Upload Timesheets</h3>
-      <div class="panel-sub">Import an Excel timesheet with one row per Employee per day — columns <b>Employee#, Job#, Name, Date, Time In, Time Out, Total Hours, Break Start, Break End, Break Hours, Hours to pay</b> (any order; only Employee# and Date are required). Dates are read day first (09/11/2026 = 9 November), times as 24-hour. Nothing is saved until you click Import: you'll see every row first, with CG Time's own Hours to Pay beside the sheet's. Days with no Time In/Out are skipped, and an upload never deletes a record already on file.</div>
+      <div class="panel-sub">Import an Excel timesheet with one row per Employee per day — columns <b>Employee#, Job#, Name, Date, Time In, Time Out, Total Hours, Break Start, Break End, Break Hours, Hours to pay</b> (any order; only Employee# and Date are required) &mdash; or the <b>TimeTarget Staff Timecard Report exported as EMF</b> (choose all the page files together: …0001.emf, …0002.emf, …). Dates are read day first (09/11/2026 = 9 November), times as 24-hour. Nothing is saved until you click Import: you'll see every row first, with CG Time's own Hours to Pay beside the sheet's. Days with no Time In/Out are skipped, and an upload never deletes a record already on file.</div>
       <div class="filter-bar" style="margin-bottom:0;">
-        <div class="filter-field"><label>Timesheet file (.xlsx, .xls, .csv)</label>
+        <div class="filter-field"><label>Timesheet file (.xlsx, .xls, .csv) or TimeTarget EMF pages</label>
           <div style="display:flex;align-items:center;gap:10px;">
-            <input type="file" id="tsuFile" accept=".xlsx,.xls,.csv" style="display:none;">
+            <input type="file" id="tsuFile" accept=".xlsx,.xls,.csv,.emf" multiple style="display:none;">
             <button class="print-btn" id="tsuChooseBtn">${tsUpload ? "Choose another file…" : "Choose file…"}</button>
             <span style="font-size:12px;${tsUpload ? "font-weight:600;color:var(--ink-primary);" : "color:var(--ink-muted);"}">${tsUpload ? esc(tsUpload.fileName) : "No file chosen"}</span>
           </div>
@@ -5282,8 +5283,10 @@ function renderTimesheetUploadTab(){
   // in fact loaded. The label beside the button shows the loaded file.
   document.getElementById("tsuChooseBtn").addEventListener("click", () => document.getElementById("tsuFile").click());
   document.getElementById("tsuFile").addEventListener("change", e => {
-    const file = e.target.files && e.target.files[0];
-    if(file) loadTimesheetFile(file);
+    const files = Array.from((e.target.files) || []);
+    e.target.value = "";   // so choosing the same files again still loads them
+    if(files.some(f => /\.emf$/i.test(f.name))) loadTimeTargetEmf(files.filter(f => /\.emf$/i.test(f.name)));
+    else if(files[0]) loadTimesheetFile(files[0]);
   });
   document.getElementById("tsuTemplateBtn").addEventListener("click", downloadTimesheetTemplate);
   const clearBtn = document.getElementById("tsuClearBtn");
@@ -5313,6 +5316,62 @@ async function loadTimesheetFile(file){
     console.error(err);
     reportRowMsg(msgEl, `Couldn't read ${file.name} — ${err.message}`, true);
   }
+}
+
+// TimeTarget's Staff Timecard Report, exported as EMF (one file per page).
+// The pages hold real text, so the cards are read exactly; see
+// timetarget-emf.js. Cards for Employees who are in another Pay Group in
+// CG Time (e.g. someone on these cards who is paid elsewhere) are shown
+// and left out rather than imported into that Pay Group.
+async function loadTimeTargetEmf(files){
+  const msgEl = document.getElementById("tsuLoadMsg");
+  msgEl.style.color = "var(--ink-muted)";
+  msgEl.textContent = `Reading ${files.length} EMF page${files.length===1?"":"s"}…`;
+  try{
+    const byName = new Map(files.map(f => [f.name, f]));
+    const names = TimeTargetEmf.sortFiles(Array.from(byName.keys()));
+    const pages = [];
+    for(const n of names){
+      try{ pages.push(TimeTargetEmf.readPage(await byName.get(n).arrayBuffer())); }
+      catch(err){ throw new Error(`${n}: ${err.message}`); }
+    }
+    const { cards, problems } = TimeTargetEmf.cardsFromPages(pages);
+    // The Pay Group most of these Employees are in; anyone in CG Time under a different one is left out.
+    const pgOf = no => { const e = allEmployees.find(x => (x.fields.EmployeeNumber||"").toUpperCase() === no.toUpperCase()); return e ? String(e.fields.PayGroup||"").toUpperCase() : null; };
+    const counts = {};
+    cards.forEach(c => { const pg = pgOf(c.employeeNumber); if(pg) counts[pg] = (counts[pg]||0) + 1; });
+    const payGroup = Object.keys(counts).sort((a,b) => counts[b] - counts[a])[0] || "";
+    const excluded = payGroup ? cards.filter(c => { const pg = pgOf(c.employeeNumber); return pg && pg !== payGroup; })
+      .map(c => ({ employeeNumber: c.employeeNumber, name: c.name, payGroup: pgOf(c.employeeNumber), hours: c.payrollMinutes / 60 })) : [];
+    const aoa = TimeTargetEmf.toSheet(cards, { exclude: excluded.map(x => x.employeeNumber) });
+    const parsed = TimesheetImport.parseSheet(aoa);
+    const capped = [];
+    cards.forEach(c => TimeTargetEmf.days(c).forEach(d => { if(d.capped && !excluded.some(x => x.employeeNumber === c.employeeNumber)) capped.push(`${c.employeeNumber} ${d.date}`); }));
+    const first = names[0], last = names[names.length - 1];
+    tsUpload = { fileName: names.length === 1 ? first : `${first} … ${last} (${names.length} pages)`, sheetName: "TimeTarget timecards",
+      parsed, newEmps: {}, overwrite: true, busy: false,
+      emf: { pages: names.length, cards: cards.length, problems, payGroup, excluded, capped } };
+    renderTimesheetUploadTab();
+  }catch(err){
+    console.error(err);
+    reportRowMsg(msgEl, `Couldn't read the EMF pages — ${err.message}`, true);
+  }
+}
+
+function timeTargetEmfPanelHtml(){
+  const x = tsUpload && tsUpload.emf;
+  if(!x) return "";
+  const bits = [`<b>${x.cards}</b> timecard${x.cards===1?"":"s"} on ${x.pages} page${x.pages===1?"":"s"}`];
+  if(x.payGroup) bits.push(`Pay Group <b>${esc(x.payGroup)}</b>`);
+  bits.push(x.problems.length ? `<span style="color:var(--status-critical);">${x.problems.length} card${x.problems.length===1?"":"s"} don't add up</span>` : `<span style="color:var(--status-good);">&#10003; every shift and card total adds up</span>`);
+  return `
+    <div class="panel" style="margin-bottom:16px;border-left:3px solid ${x.problems.length ? "var(--status-critical)" : "var(--status-good)"};">
+      <h3><span>&#128203;</span>TimeTarget timecards</h3>
+      <div style="font-size:12px;">${bits.join(" &middot; ")}. Split shifts on one day are joined (first start to last finish, the gaps counted as break).</div>
+      ${x.problems.length ? `<div style="font-size:12px;color:var(--status-critical);margin-top:6px;">${x.problems.map(esc).join("<br>")}<br>Check these cards against TimeTarget before importing.</div>` : ""}
+      ${x.excluded.length ? `<div class="pay-note warn" style="margin-top:6px;">&#9888; Left out — in another Pay Group in CG Time: ${x.excluded.map(e => `<b>${esc(e.employeeNumber)}</b> ${esc(e.name)} (${esc(e.payGroup)}, ${e.hours.toFixed(2)} hours)`).join(", ")}. Enter their time in their own Pay Group if it's needed there.</div>` : ""}
+      ${x.capped.length ? `<div class="pay-note" style="margin-top:6px;">24 hours or more in one day (two back-to-back shifts): ${esc(x.capped.join(", "))}. Saved as ending a minute before the start, with a minute less break, so the hours paid are the same.</div>` : ""}
+    </div>`;
 }
 
 async function downloadTimesheetTemplate(){
@@ -5484,6 +5543,7 @@ function renderTimesheetUploadBody(){
         <span id="tsuImportMsg" style="font-size:11.5px;"></span>
       </div>
     </div>
+    ${timeTargetEmfPanelHtml()}
     ${newEmpHtml}
     ${previewHtml}
   `;
