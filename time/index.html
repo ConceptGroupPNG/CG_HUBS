@@ -6462,7 +6462,9 @@ function payrollGroupPanelHtml(period, s, setupMissing){
       notes.push(`<span class="pay-note">Only ${esc(s.code)}'s approvers can approve or close: ${esc(s.approvers.join(", "))}.</span>`);
     }else{
       if(s.status === "Pending" || s.status === "Changed"){
-        buttons += `<button class="admin-submit" id="payApproveBtn"${((s.rows.length || s.salaried.length) && !s.duplicates.length) ? "" : " disabled"}>&#10003; Approve ${esc(s.code)} timesheets</button>`;
+        const noHours = PayrollApproval.noHoursToPay(s.rows, s.grandTotal);
+        buttons += `<button class="admin-submit" id="payApproveBtn"${((s.rows.length || s.salaried.length) && !s.duplicates.length && !noHours) ? "" : " disabled"}${noHours ? ` title="${esc(PayrollApproval.NO_HOURS_MESSAGE)}"` : ""}>&#10003; Approve ${esc(s.code)} timesheets</button>`;
+        if(noHours) buttons += `<span class="pay-note">${esc(PayrollApproval.NO_HOURS_MESSAGE)}</span>`;
       }
       if(s.status === "Approved"){
         const why = PayrollApproval.closeBlockReason(s.status, period, todayStr());
@@ -6531,6 +6533,7 @@ async function approvePayGroup(period, code){
     if(!s.isApprover){ reportRowMsg(msgEl, `Only ${code}'s approvers can approve.`, true); return; }
     if(s.status === "Closed"){ renderEmployeePayrollBody(); return; }
     if(s.duplicates.length){ reportRowMsg(msgEl, `Can't approve — Employee # ${s.duplicates.join(", ")} is used by more than one Employee. Fix it in the CG_Employees list first.`, true); return; }
+    if(PayrollApproval.noHoursToPay(s.rows, s.grandTotal)){ reportRowMsg(msgEl, PayrollApproval.NO_HOURS_MESSAGE, true); renderEmployeePayrollBody(); return; }
     const ok = await cgConfirm(
       `Approve ${code}'s timesheets for ${periodLabel(period)}?\n\n` +
       `${s.rows.length} employee${s.rows.length===1?"":"s"} · ${s.grandTotal.toFixed(2)} hours to pay.` +

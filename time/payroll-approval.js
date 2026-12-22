@@ -74,6 +74,12 @@
   // Tidy form for saving back to SharePoint.
   function formatApprovers(text) { return parseApprovers(text).join("; "); }
 
+  // Hourly Employees in the Pay Group but not one hour to pay: the
+  // timesheets haven't been loaded yet, so there's nothing to approve.
+  // (A Pay Group of salaried Employees only can still be approved.)
+  const NO_HOURS_MESSAGE = "No hours to pay yet — upload the timesheets first.";
+  function noHoursToPay(rows, grandTotal) { return (rows || []).length > 0 && !(Number(grandTotal) > 0); }
+
   function isApprover(payGroupItem, email) {
     if (!payGroupItem || !email) return false;
     return parseApprovers((payGroupItem.fields || {}).Approvers).includes(low(email));
@@ -187,7 +193,7 @@
   }
 
   const api = {
-    LIST, STATUS, PAID_BY, paidBy, isSalaried, duplicateNumbers, parseApprovers, formatApprovers, isApprover, recordTitle, findRecord,
+    LIST, STATUS, PAID_BY, NO_HOURS_MESSAGE, noHoursToPay, paidBy, isSalaried, duplicateNumbers, parseApprovers, formatApprovers, isApprover, recordTitle, findRecord,
     fingerprint, status, closedButDiffers, canDownload, closeBlockReason, closedEmployees,
     lockFor, stamp, displayStamp,
   };
