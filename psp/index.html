@@ -3632,9 +3632,8 @@ function getOrder(item) {
 // or all predecessors are already Started or Finished).
 function getOrderBlocker(item) {
   const thisOrder = getOrder(item) || 0;
-  const payRunItems = cache.calendar.filter(i =>
-    PayRunMatch.samePayRun(i, item) && String(i.id) !== String(item.id)
-  );
+  const payRunItems = PayRunMatch.runActivities(item, cache.calendar, cache.billing)
+    .filter(i => String(i.id) !== String(item.id));
   const earlier = payRunItems
     .filter(i => (getOrder(i) || 0) < thisOrder)
     .sort((a,b) => (getOrder(a)||0) - (getOrder(b)||0));
@@ -4432,7 +4431,7 @@ function openStatusModal(item) {
   const current = getActStatus(item) || 'Not Started';
 
   // Calculate order position within this pay run
-  const payRunItems = cache.calendar.filter(i => PayRunMatch.samePayRun(i, item));
+  const payRunItems = PayRunMatch.runActivities(item, cache.calendar, cache.billing);
   const maxOrder = payRunItems.reduce((max, i) => Math.max(max, getOrder(i) || 0), 0);
   const thisOrder = getOrder(item) || '?';
   document.getElementById('status-modal-title').textContent = `${getPayGroup(item)} Pay ${item.PayNo} — Activity ${thisOrder} of ${maxOrder}`;
@@ -4544,7 +4543,7 @@ async function saveStatus() {
 
     // Check if this was the last unfinished activity in the pay run
     if (newStatus === 'Finished') {
-      const payRunItems = cache.calendar.filter(i => PayRunMatch.samePayRun(i, statusEditItem));
+      const payRunItems = PayRunMatch.runActivities(statusEditItem, cache.calendar, cache.billing);
       const allFinished = payRunItems.every(i =>
         i.id === statusEditItem.id || getActStatus(i) === 'Finished' || i.FinishDateTime
       );
@@ -5999,7 +5998,7 @@ async function generateInvoice() {
   const clientDetails = cache.clients.find(c => getClientName(c) === clientName);
   if (!clientDetails) { showToast('Client details not found', 'error'); return; }
   invoiceLines = [];
-  const methodEGroups = {};
+  const methodERecords = [];   // [{ rec, fees, desc }]
   // DD/MM/YY (short year) formatter — matches the per-pay-group line format
   // used in Method E's reference invoices, e.g. "PPE: 11/06/26"
   const toDDMMYY = (dateStr, fullYear) => dateStr.replace(/(\d+)\s(\w{3})\s(\d+)/, (m,d,mo,y)=>{
@@ -6011,17 +6010,19 @@ async function generateInvoice() {
     const fees = cache.fees.find(f => f.Title === clientName && (f.field_1 === pg || f.PayGroup === pg));
     if (!fees) { showToast(`No fee schedule for ${clientName} / ${pg}`, 'error'); continue; }
     if (fees.CalcMethod === 'E') {
-      const key = rec.PayNo;
-      if (!methodEGroups[key]) methodEGroups[key] = { rec, fees, descs: [] };
       const emp = rec.EmployeesPayslips || 0;
       const payrunId = rec.Payrun || '';
       const ppeDDMMYY = toDDMMYY(fmtDate(rec.PayEnddate));
-      methodEGroups[key].descs.push(`${pg} Pay ${rec.PayNo} PPE: ${ppeDDMMYY}, ${emp} Employees Paid${payrunId ? ` (Payrun: ${payrunId})` : ''}`);
+      methodERecords.push({ rec, fees, desc: `${pg} Pay ${rec.PayNo} PPE: ${ppeDDMMYY}, ${emp} Employees Paid${payrunId ? ` (Payrun: ${payrunId})` : ''}` });
     } else {
       invoiceLines.push(...calcInvoiceLines(rec, fees, clientDetails, invNo, invDate, dueDate, month));
     }
   }
-  for (const [payNo, group] of Object.entries(methodEGroups)) {
+  // One charge per Pay No, with this year's kept apart from last year's
+  for (const recs of PayRunMatch.groupByPayNo(methodERecords.map(m => m.rec))) {
+    const members = recs.map(r => methodERecords.find(m => m.rec === r));
+    const group = { rec: recs[0], fees: members[0].fees, descs: members.map(m => m.desc) };
+    const payNo = String(group.rec.PayNo);
     // Per-pay-run flat fee (PSP_Processing_Fees field_5) — every pay group
     // combined under one Method E charge is configured with the same value,
     // so it doesn't matter which pay group's fee record this came from.
@@ -10338,7 +10339,7 @@ function baPreviewDelete() {
   const calItems = cache.calendar.filter(i =>
     i.PSPClient === client && getPayGroup(i) === pg && getActStatus(i) === 'Not Started'
   );
-  const bilItems = PayRunMatch.billingToDelete(calItems, cache.billing);
+  const bilItems = PayRunMatch.billingToDelete(calItems, cache.calendar, cache.billing);
 
   preview.innerHTML = calItems.length
     ? `<div style="background:#fee2e2;border-radius:8px;padding:10px 14px;">
@@ -10357,7 +10358,7 @@ async function baDeleteNotStarted() {
   );
   if (!calItems.length) { showToast('No Not Started activities found', 'error'); return; }
 
-  const bilItems = PayRunMatch.billingToDelete(calItems, cache.billing);
+  const bilItems = PayRunMatch.billingToDelete(calItems, cache.calendar, cache.billing);
 
   // Double confirmation
   const first = await pspConfirm(
@@ -11296,7 +11297,7 @@ function kbCardHtml(item, col) {
 
   // Order X of N within this pay run (see pay-run-match.js)
   const thisOrder = getOrder(item) || 0;
-  const payRunItems = cache.calendar.filter(i => PayRunMatch.samePayRun(i, item));
+  const payRunItems = PayRunMatch.runActivities(item, cache.calendar, cache.billing);
   const maxOrder = payRunItems.reduce((max, i) => Math.max(max, getOrder(i) || 0), 0);
   const orderLabel = thisOrder ? `${thisOrder}/${maxOrder || thisOrder}` : '';
 
@@ -11491,7 +11492,7 @@ async function kbApplyMove(item, targetStatus, comment) {
 
     // Check last-activity auto-process flag (same as status modal)
     if (targetStatus === 'Finished') {
-      const payRunItems = cache.calendar.filter(i => PayRunMatch.samePayRun(i, item));
+      const payRunItems = PayRunMatch.runActivities(item, cache.calendar, cache.billing);
       const allDone = payRunItems.every(i => getActStatus(i) === 'Finished');
       if (allDone) {
         const billingRec = PayRunMatch.findBilling(item, cache.billing);

@@ -30,22 +30,56 @@
     return gap !== null && gap <= WINDOW_DAYS; // no date: not proven, so no match
   }
 
+  // The billing records nearest in date to an activity (more than one only if
+  // they carry the same date).
+  function closestBilling(activity, billing) {
+    const matches = billing.filter(b => samePayRun(activity, b));
+    const nearest = Math.min(...matches.map(b => daysApart(activity, b)));
+    return matches.filter(b => daysApart(activity, b) === nearest);
+  }
+
   // The billing record for an activity: the closest period end date wins, so a
   // main run is chosen ahead of an Exception Pay with the same Pay No.
   function findBilling(activity, billing) {
-    return billing
-      .filter(b => samePayRun(activity, b))
-      .sort((a, b) => daysApart(activity, a) - daysApart(activity, b))[0] || null;
+    return closestBilling(activity, billing)[0] || null;
   }
 
-  // Billing records to remove along with these deleted activities. A record that
-  // has been processed or invoiced is never included.
-  function billingToDelete(activities, billing) {
-    return billing.filter(b =>
-      !b.Billing && !b.Process && activities.some(a => samePayRun(a, b)));
+  // All the activities in the same run as this one. A main run and its Exception
+  // Pay share a Pay No, so they are told apart by which billing record each
+  // activity is closest to.
+  function runActivities(activity, calendar, billing) {
+    const own = findBilling(activity, billing);
+    return calendar.filter(a =>
+      samePayRun(a, activity) && findBilling(a, billing) === own);
   }
 
-  const api = { samePayRun, findBilling, billingToDelete };
+  // Billing records to remove along with these deleted activities. A record is
+  // kept if it has been processed or invoiced, or if any activity that is not
+  // being deleted still belongs to it.
+  function billingToDelete(deleted, calendar, billing) {
+    const wanted = new Set(deleted.flatMap(a => closestBilling(a, billing)));
+    calendar.filter(a => !deleted.includes(a))
+      .forEach(a => closestBilling(a, billing).forEach(b => wanted.delete(b)));
+    return billing.filter(b => wanted.has(b) && !b.Billing && !b.Process);
+  }
+
+  // Invoice method E charges one flat fee per Pay No across all pay groups.
+  // Groups billing records by Pay No, keeping different years apart, in Pay No
+  // then date order. A record with no date joins the first group for its Pay No.
+  function groupByPayNo(records) {
+    const groups = [];
+    records.forEach(r => {
+      const group = groups.find(g => {
+        if (String(g[0].PayNo) !== String(r.PayNo)) return false;
+        const gap = daysApart(g[0], r);
+        return gap === null || gap <= WINDOW_DAYS;
+      });
+      if (group) group.push(r); else groups.push([r]);
+    });
+    return groups.sort((a, b) => (a[0].PayNo - b[0].PayNo) || (ppe(a[0]) - ppe(b[0])));
+  }
+
+  const api = { samePayRun, findBilling, runActivities, billingToDelete, groupByPayNo };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.PayRunMatch = api;
 })(typeof window !== "undefined" ? window : globalThis);
