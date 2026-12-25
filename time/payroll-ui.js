@@ -3,10 +3,15 @@
    Pay and Payroll -> Results. Loaded after the main script in index.html
    and uses its helpers (esc, fetchAllListItems, graphCreateItem, ...).
    The rules live in payroll-setup.js; the pay calculation in
-   ../shared/png-payroll.js with ../shared/png-payroll-rules.js.
+   ../shared/png-payroll.js with a rules file for each year
+   (../shared/png-payroll-rules.js for 2026, ...-2027.js for 2027).
    ===================================================================== */
 
-const PAY_RULES = window.PNG_PAYROLL_RULES_2026;
+const PAY_RULE_SETS = [window.PNG_PAYROLL_RULES_2026, window.PNG_PAYROLL_RULES_2027];   // oldest first
+// The rules for a Pay Period go by its Pay Date, or its last day if that isn't set.
+const payDateOf = period => String(period.fields.PayDate || period.fields.PPEEnd || "").slice(0,10);
+const payRulesFor = period => PayrollSetup.rulesFor(PAY_RULE_SETS, payDateOf(period));
+const LATEST_PAY_RULES = PAY_RULE_SETS[PAY_RULE_SETS.length - 1];
 const PAY_ENGINE = window.PNGPayroll;
 
 // ---------- data -----------------------------------------------------
@@ -327,7 +332,7 @@ function employeePayDetailHtml(pg, emp, d){
       <div class="admin-form" style="margin-top:10px;">
         ${paidBy === "Salary"
           ? epField("Annual salary (K)", epInput("epSalary", f.AnnualSalary, "number", 'step="0.01" min="0"'), "Fortnight = annual / 365 x 14")
-          : epField("Hourly rate (K)", epInput("epRate", f.HourlyRate, "number", 'step="0.0001" min="0"'), `Minimum wage K${PAY_RULES.minimumWageHourly.toFixed(2)}`)}
+          : epField("Hourly rate (K)", epInput("epRate", f.HourlyRate, "number", 'step="0.0001" min="0"'), `Minimum wage ${PAY_RULE_SETS.map(r => `K${r.minimumWageHourly.toFixed(2)} in ${r.effectiveFrom.slice(0,4)}`).join(", ")}`)}
         ${epField("Employment status", epSelect("epStatus", ["Permanent","Casual","Part-Time"], f.EmploymentStatus || "Permanent"))}
         ${paidBy === "Salary" ? "" : epField("Rest day (double time)", epSelect("epRestDay", ["Sunday","Saturday"], f.RestDay || "Sunday"), "Saturday for anyone whose sabbath is Saturday")}
         ${epField("Start date", epInput("epStart", (f.StartDate||"").slice(0,10), "date"), "For long service leave")}
@@ -702,8 +707,9 @@ function payrollResultsFor(period, pg){
   const summary = payrollSummaryForPeriod(periodKey(period), pg);
   const daysByEmp = {};
   summary.rows.concat(summary.salaried).forEach(r => { daysByEmp[String(r.employee.fields.EmployeeNumber).toUpperCase()] = { days: r.days, hours: r.hours }; });
+  const found = payRulesFor(period), rules = found || LATEST_PAY_RULES;
   const ctxBase = { periodStart: (period.fields.PPEStart||"").slice(0,10), periodEnd: (period.fields.PPEEnd||"").slice(0,10),
-    overtimePolicy: payGroupOvertime(pg), engine: PAY_ENGINE, rules: PAY_RULES };
+    overtimePolicy: payGroupOvertime(pg), engine: PAY_ENGINE, rules };
   ctxBase.holidays = payGroupHolidayDates(pg, ctxBase.periodStart, ctxBase.periodEnd);
   const codes = payCodesByCode();
   const rows = employeesInPayGroup(pg).map(emp => {
@@ -713,6 +719,7 @@ function payrollResultsFor(period, pg){
     const pay = byEmpNo(d.pay, num)[0] || null;
     const r = PayrollSetup.calculate(emp, pay, byEmpNo(d.items, num), byEmpNo(d.loans, num), codes, t.days, Object.assign({ paidBy,
       entries: entriesFor(d, num, periodKey(period)), workDays: employeeWorkDays(emp), hoursPerDay: employeeHoursPerDay(emp) }, ctxBase));
+    if(!found){ r.result = null; r.problems = [`There are no tax rules for ${payDateOf(period).slice(0,4) || "this pay date"} yet.`]; }
     const flags = [];
     if(r.result){
       if(pay && pay.fields.PayMethod !== "Cash" && !pay.fields.Account1) flags.push("No bank account");
@@ -727,7 +734,7 @@ function payrollResultsFor(period, pg){
       const op = byEmpNo(d.leave, num).find(x => x.fields.LeaveType === code) || null;
       return PayrollSetup.leaveBalance(code, pay, op, byEmpNo(d.entries, num), ctxBase.periodEnd, hpd);
     }).filter(b => b && b.known && (b.opening || b.accrued || b.taken || b.type !== "TOIL"));
-    return Object.assign(r, { emp, pay, paidBy, hours: t.hours, days: t.days, entries, items: byEmpNo(d.items, num), leaveBal,
+    return Object.assign(r, { rules, emp, pay, paidBy, hours: t.hours, days: t.days, entries, items: byEmpNo(d.items, num), leaveBal,
       hoursPerDay: hpd, workDays: employeeWorkDays(emp), holidays: ctxBase.holidays, overtimePolicy: ctxBase.overtimePolicy, flags });
   });
   return { rows, totals: PayrollSetup.totals(rows) };
@@ -868,7 +875,7 @@ function resultBreakdownHtml(r, cmpRow){
   const yes = v => v === false ? "No" : "Yes";
   const sec = (title, inner, wide) => `<div class="pay-bd-sec"${wide ? ' style="grid-column:1 / -1;"' : ""}><div class="pay-bd-h">${title}</div>${inner}</div>`;
   const kv = rows => `<table class="pay-bd-kv"><tbody>${rows.filter(Boolean).map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("")}</tbody></table>`;
-  const rules = PAY_RULES, P = rules.periodsPerYear;
+  const rules = r.rules, P = rules.periodsPerYear;
 
   // 1. Pay details used
   const salaried = r.paidBy === "Salary";
@@ -925,12 +932,14 @@ function resultBreakdownHtml(r, cmpRow){
   const pct = v => (v * 100).toFixed(v * 100 % 1 ? 1 : 0) + "%";
   const taxRows = [
     ["Taxable pay this fortnight", `K${fmtK(x.taxable)}${x.sacrifice ? ` <span class="pay-note">(gross K${fmtK(x.gross)} less K${fmtK(x.sacrifice)} salary sacrifice)</span>` : ""}`],
-    ["× " + w.periods + " = yearly taxable pay", `K${fmtK(w.annualTaxable)}`],
-    [`Less the K${fmtK(rules.tax.annualDeduction)} yearly deduction`, w.deduction ? `K${fmtK(w.income)}` : `K${fmtK(w.income)} <span class="pay-note">(no deduction: ${esc(w.scale)})</span>`],
+    w.perPeriod ? null : ["× " + w.periods + " = yearly taxable pay", `K${fmtK(w.annualTaxable)}`],
+    w.perPeriod ? null : [`Less the K${fmtK(rules.tax.annualDeduction)} yearly deduction`, w.deduction ? `K${fmtK(w.income)}` : `K${fmtK(w.income)} <span class="pay-note">(no deduction: ${esc(w.scale)})</span>`],
   ].concat(w.bands.map(b => [`&nbsp;&nbsp;${pct(b.rate)} on K${fmtK(b.from)} – ${b.to == null ? "and over" : "K" + fmtK(b.to)}`, `K${fmtK(b.amount)} × ${pct(b.rate)} = K${fmtK(b.tax)}`]))
-    .concat([["Yearly tax before rebate", `K${fmtK(w.grossTax)}`]])
-    .concat(w.rebateRule ? [[`Dependant rebate (${w.rebateRule.dependants}${w.rebateRule.dependants >= 3 ? "+" : ""}: ${pct(w.rebateRule.pct)}, min K${fmtK(w.rebateRule.min)}, max K${fmtK(w.rebateRule.max)})`, `− K${fmtK(w.rebate)}`]] : [])
-    .concat([["Yearly tax", `K${fmtK(w.annualTax)}`], [`÷ ${w.periods} = tax this fortnight`, `<b>K${fmtK(w.periodTax)}</b>${Math.abs(w.periodTax - x.tax) > 0.005 ? ` <span class="pay-note warn">(charged K${fmtK(x.tax)})</span>` : ""}`]]);
+    .concat(w.perPeriod ? [] : [["Yearly tax before rebate", `K${fmtK(w.grossTax)}`]])
+    .concat(w.perPeriod && w.rebateRule ? [[`Dependant credit (${w.rebateRule.dependants}${w.rebateRule.dependants >= 3 ? "+" : ""}: ${pct(w.rebateRule.pct)} of the yearly tax of K${fmtK(w.grossTax)}, max K${fmtK(w.rebateRule.max)}, ÷ ${w.periods})`, `− K${fmtK(w.rebate / w.periods)}`]] : [])
+    .concat(!w.perPeriod && w.rebateRule ? [[`Dependant rebate (${w.rebateRule.dependants}${w.rebateRule.dependants >= 3 ? "+" : ""}: ${pct(w.rebateRule.pct)}, min K${fmtK(w.rebateRule.min)}, max K${fmtK(w.rebateRule.max)})`, `− K${fmtK(w.rebate)}`]] : [])
+    .concat(w.perPeriod ? [] : [["Yearly tax", `K${fmtK(w.annualTax)}`]])
+    .concat([[w.perPeriod ? "Tax this fortnight" : `÷ ${w.periods} = tax this fortnight`, `<b>K${fmtK(w.periodTax)}</b>${Math.abs(w.periodTax - x.tax) > 0.005 ? ` <span class="pay-note warn">(charged K${fmtK(x.tax)})</span>` : ""}`]]);
   const taxHtml = kv(taxRows);
 
   // 5. Super
@@ -1075,7 +1084,7 @@ function renderPayrollEntriesBody(){
       const emp = r.employee, num = emp.fields.EmployeeNumber;
       const pay = byEmpNo(d.pay, num)[0];
       const restDay = pay && pay.fields.RestDay === "Saturday" ? 6 : 0;
-      const h = PayrollSetup.hoursFor(r.days, policy, PAY_ENGINE, PAY_RULES, { restDay, holidays });
+      const h = PayrollSetup.hoursFor(r.days, policy, PAY_ENGINE, payRulesFor(period) || LATEST_PAY_RULES, { restDay, holidays });
       if(!(h.pending.OT + h.pending.REST + h.pending.PH > 0)) return "";
       const ent = entriesFor(d, num, pKey).filter(x => x.fields.EntryType === "Overtime");
       const got = code => { const x = ent.find(y => String(y.fields.Code).toUpperCase() === code); return x ? Number(x.fields.Hours) || 0 : 0; };

@@ -36,6 +36,7 @@
 
   function scaleFor(opts, rules) {
     const t = rules.tax;
+    if (opts.declaration === false && t.noDeclarationCoversNonResidents) return [{ upTo: null, rate: t.noDeclarationFlatRate }];
     if (opts.resident === false) return t.nonResident;
     if (opts.declaration === false) return [{ upTo: null, rate: t.noDeclarationFlatRate }];
     return t.resident;
@@ -70,11 +71,12 @@
     const t = rules.tax, P = rules.periodsPerYear;
     const annualTaxable = taxablePay * P;
     const a = annualTax(annualTaxable, o, rules);
-    const scale = scaleFor(o, rules);
+    const pays = !!t.period;                // tax comes from a fortnightly table
+    const scale = scaleFor(o, pays ? { tax: Object.assign({}, t, t.period) } : rules), base = pays ? taxablePay : a.income;
     const bands = []; let low = 0;
     for (const b of scale) {
       const high = b.upTo == null ? Infinity : b.upTo;
-      if (a.income > low) bands.push({ from: low, to: b.upTo == null ? null : high, rate: b.rate, amount: Math.min(a.income, high) - low, tax: (Math.min(a.income, high) - low) * b.rate });
+      if (base > low) bands.push({ from: low, to: b.upTo == null ? null : high, rate: b.rate, amount: Math.min(base, high) - low, tax: (Math.min(base, high) - low) * b.rate });
       low = high;
     }
     const d = t.dependantRebate || {};
@@ -82,12 +84,19 @@
     const rebateRule = (o.resident && o.declaration && d.enabled && o.dependants > 0) ? { dependants: n, pct: d.pct[n], min: d.min[n], max: d.max[n] } : null;
     return { periods: P, taxablePay, annualTaxable, deduction: annualTaxable - a.income > 0 ? Math.min(annualTaxable, annualTaxable - a.income) : 0,
       income: a.income, scale: o.resident === false ? "non-resident" : o.declaration === false ? "no declaration" : "resident", bands,
-      grossTax: a.gross, rebateRule, rebate: a.rebate, annualTax: a.tax, periodTax: r2(a.tax / P) };
+      grossTax: a.gross, rebateRule, rebate: a.rebate, annualTax: a.tax, periodTax: periodTax(taxablePay, opts, rules).tax, perPeriod: pays };
   }
 
-  // Salary or wages tax on one fortnight's taxable pay.
+  // Salary or wages tax on one fortnight's taxable pay. Rules with a fortnightly
+  // table (tax.period, from 2027) use it for the tax, and the yearly scale only
+  // for the dependant credit. It is rounded once, at the end.
   function periodTax(taxablePay, opts, rules) {
     const P = rules.periodsPerYear, a = annualTax(taxablePay * P, opts, rules);
+    if (rules.tax.period) {
+      const gross = scaleTax(Math.max(0, taxablePay), scaleFor(Object.assign({ resident: true, declaration: true }, opts), { tax: Object.assign({}, rules.tax, rules.tax.period) }));
+      const rebate = Math.min(a.rebate / P, gross);
+      return { tax: r2(gross - rebate), gross: r2(gross), rebate: r2(rebate), annual: a };
+    }
     return { tax: r2(a.tax / P), gross: r2(a.gross / P), rebate: r2(a.rebate / P), annual: a };
   }
 
