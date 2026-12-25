@@ -369,8 +369,14 @@
     return out;
   }
 
+  // The rules for a pay date: the set for that year, or null if there isn't one.
+  function rulesFor(sets, date) {
+    const year = day(date || "").slice(0, 4);
+    return (sets || []).find(r => r.effectiveFrom.slice(0, 4) === year) || null;
+  }
+
   const api = {
-    CODES_LIST, listsFor, isPayList, CODE_TYPES, DEDUCTION_KINDS, DEFAULT_CODES, codeFromItem,
+    rulesFor, CODES_LIST, listsFor, isPayList, CODE_TYPES, DEDUCTION_KINDS, DEFAULT_CODES, codeFromItem,
     LOAN_STATUS, loanRepayment, loanBalance, itemApplies, hoursFor, calculate, totals, disbursements,
     workingDays, OT_CODES, LEAVE_TYPES, LEAVE_TAKEN_CODES, leaveBalance,
   };
