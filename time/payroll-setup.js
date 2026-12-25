@@ -249,7 +249,9 @@
     };
     if (salaried && !(e.annualSalary > 0)) problems.push("No annual salary set.");
     if (!salaried && !(e.hourlyRate > 0)) problems.push("No hourly rate set.");
-    if (!e.resident) problems.push("Non-resident tax isn't set up in CG Time yet - calculate this person outside CG Time.");
+    // Only for years whose non-resident rates are confirmed (tax.nonResidentConfirmed in the rules file).
+    if (!e.resident && !ctx.rules.tax.nonResidentConfirmed)
+      problems.push(`Non-resident tax for ${ctx.rules.effectiveFrom.slice(0, 4)} isn't confirmed with the IRC yet - calculate this person outside CG Time.`);
 
     const byCode = codes || {};
     const addByCode = (codeText, amount, oneOff) => {

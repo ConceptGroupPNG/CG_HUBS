@@ -40,6 +40,10 @@
     { upTo: null, rate: 0.42 }
   ];
 
+  // CG Time calculates non-residents only when this is set. The 2026 file leaves it
+  // out: the IRC's own sources disagree on the 2026 rate for the first K20,000.
+  R.tax.nonResidentConfirmed = true;
+
   // The fortnightly table, ITA25 Schedule 1, Part I, clauses (3) and (4). It has
   // its own round thresholds, so the yearly scale divided by 26 is not the same.
   R.tax.period = {

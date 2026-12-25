@@ -169,6 +169,19 @@ test("salaried: hours ignored; problems stop the calculation instead of guessing
   assert.match(unknown.problems[0], /ZZZ/);
 });
 
+test("non-residents: calculated on the 2027 rules, still stopped on 2026", () => {
+  const calc = (fields, r, extra) => S.calculate(EMP, { fields: Object.assign({ Resident: false }, fields) }, [], [], codes, [], ctx(Object.assign({ rules: r }, extra)));
+  const days = [{ date: "2027-01-11", hours: 80 }], rules27 = require("../shared/png-payroll-rules-2027.js");
+  const pay = f => S.calculate(EMP, { fields: Object.assign({ Resident: false, HourlyRate: 12.5 }, f) }, [], [], codes, days, ctx({ rules: rules27, periodStart: "2027-01-11", periodEnd: "2027-01-24" }));
+  near(pay({}).result.tax, 226.9, 0.001);                          // K1,000: 770 x 22% + 230 x 25%
+  near(pay({ Dependants: 3 }).result.tax, 226.9, 0.001);           // no dependant credit
+  near(pay({ DeclarationLodged: false }).result.tax, 420, 0.001);  // 42% of everything
+  near(calc({ AnnualSalary: 52000 }, rules27, { paidBy: "Salary" }).result.gross, 52000 / 365 * 14);
+  const old = calc({ HourlyRate: 12.5 }, rules);
+  assert.equal(old.result, null);
+  assert.match(old.problems[0], /Non-resident tax for 2026/);
+});
+
 test("sacrifice is taken before tax; a loan code entered as a recurring item is ignored with a note", () => {
   const pay = { fields: { AnnualSalary: 52000 } };
   const base = S.calculate(EMP, pay, [], [], codes, [], ctx({ paidBy: "Salary" })).result;
