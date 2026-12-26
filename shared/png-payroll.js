@@ -136,7 +136,8 @@
   //   sacrifices: [{ code, amount }],                               // pre-tax (salary packaging)
   //   deductions: [{ code, amount, kind: "internal"|"external"|"advance" }]
   // }
-  // period: { hours: { ordinary, overtime, sunday, publicHoliday }, publicHolidaysNotWorked, unpaidDays, otherTaxable: [{code,amount}] }
+  // period: { hours: { ordinary, overtime, sunday, publicHoliday }, publicHolidaysNotWorked, unpaidDays, otherTaxable: [{code,amount}],
+  //           publicHolidaysWorked: how many holidays the publicHoliday hours were worked on. Each also gives the usual day's pay. Left out, it is one }
   function payslip(employee, period, rules) {
     const e = Object.assign({ payType: "salary", status: "permanent", resident: true, declaration: true, dependants: 0,
       superMember: true, superExtraPct: 0, superExtraFixed: 0, allowances: [], sacrifices: [], deductions: [] }, employee);
@@ -155,8 +156,9 @@
     } else {
       rate = e.hourlyRate;
       add("ORD", "Ordinary hours", hrs.ordinary, rate, hrs.ordinary * rate, { taxable: true, cash: true, superable: true });
-      if (e.status !== "casual" && p.publicHolidaysNotWorked + (hrs.publicHoliday > 0 ? 1 : 0) > 0) {
-        const days = p.publicHolidaysNotWorked + (hrs.publicHoliday > 0 ? 1 : 0);
+      const worked = hrs.publicHoliday > 0 ? Math.max(1, p.publicHolidaysWorked || 1) : 0;
+      if (e.status !== "casual" && p.publicHolidaysNotWorked + worked > 0) {
+        const days = p.publicHolidaysNotWorked + worked;
         add("PHPAID", "Public holiday (usual pay)", days * h.publicHolidayPaidHours, rate, days * h.publicHolidayPaidHours * rate, { taxable: true, cash: true, superable: true });
       }
       if (rate < rules.minimumWageHourly) warnings.push(`Hourly rate K${rate} is below the minimum wage K${rules.minimumWageHourly}`);

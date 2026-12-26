@@ -158,7 +158,7 @@
     const o = opts || {};
     const r = withRestDay(rules, o.restDay);
     const split = engine.splitHours(days || [], r, { publicHolidays: o.holidays || [] });
-    const phDaysWorked = split.days.filter(d => d.publicHoliday > 0).length;
+    const phDaysWorked = new Set(split.days.filter(d => d.publicHoliday > 0).map(d => day(d.date))).size;      // two shifts on one holiday are one day
     if (overtimePolicy === "Not paid") {
       const total = r2((days || []).reduce((s, d) => s + num(d.hours), 0));
       return { hours: { ordinary: total, overtime: 0, sunday: 0, publicHoliday: 0 }, pending: { OT: 0, REST: 0, PH: 0 },
@@ -310,11 +310,13 @@
 
     // Public holidays on a work day that weren't worked: usual pay
     // (permanent / part-time hourly staff; salaried pay already covers them).
-    let phNotWorked = h.phDaysWorked;
+    // Each one that was worked gives it too, on top of the hours worked (phWorked).
+    let phNotWorked = h.phDaysWorked, phWorked = 0;
     if (!salaried) {
       const worked = new Set((days || []).filter(d => num(d.hours) > 0).map(d => day(d.date)));
       const wd = new Set(ctx.workDays && ctx.workDays.length ? ctx.workDays : [1, 2, 3, 4, 5]);
-      phNotWorked += holidays.filter(d => d >= day(ctx.periodStart) && d <= day(ctx.periodEnd) && wd.has(weekdayOf(d)) && !worked.has(d)).length;
+      const due = holidays.filter(d => d >= day(ctx.periodStart) && d <= day(ctx.periodEnd) && wd.has(weekdayOf(d))), off = due.filter(d => !worked.has(d)).length;
+      phNotWorked += off; phWorked = due.length - off;
     }
 
     // Leave taken this pay. Salaried: salary continues (LWOP takes days off).
@@ -330,7 +332,7 @@
     }
 
     if (problems.length) return { problems, notes, result: null, loanLines, leave, overtime: h };
-    const period = salaried ? { unpaidDays } : { hours: h.hours, publicHolidaysNotWorked: phNotWorked };
+    const period = salaried ? { unpaidDays } : { hours: h.hours, publicHolidaysNotWorked: phNotWorked, publicHolidaysWorked: phWorked };
     const result = ctx.engine.payslip(e, period, h.rules || ctx.rules);
     if (!salaried && num(pf.RestDay === "Saturday" ? 6 : 0) === 6)
       result.lines.forEach(l => { if (l.code === "SUN") l.label = l.label.replace("Sunday", "Rest day (Saturday)"); });

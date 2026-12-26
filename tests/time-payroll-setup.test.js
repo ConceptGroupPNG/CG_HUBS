@@ -101,6 +101,14 @@ test("public holiday not worked on a work day: usual day's pay for permanent hou
   near(r.result.gross, 160);
 });
 
+test("two public holidays in one pay: usual day's pay for each, worked or not", () => {
+  const pay = { fields: { HourlyRate: 10, EmploymentStatus: "Permanent", SuperMember: true, Resident: true, DeclarationLodged: true } };
+  const usual = (dates, extra) => { const days = dates.map(date => ({ date, hours: 8 })), entries = [{ fields: { EntryType: "Overtime", Code: "PH", Hours: 8 * dates.length, Treatment: "Pay" } }];
+    return S.calculate(EMP, pay, [], [], codes, days, ctx(Object.assign({ overtimePolicy: "Approved only", entries, holidays: ["2026-12-25", "2027-01-01"], periodStart: "2026-12-21", periodEnd: "2027-01-03" }, extra))).result.lines.find(l => l.code === "PHPAID").amount; };
+  for (const dates of [[], ["2026-12-25"], ["2027-01-01"], ["2026-12-25", "2027-01-01"]]) near(usual(dates), 160);
+  near(usual(["2026-12-25", "2026-12-25"], { holidays: ["2026-12-25"] }), 80);            // two shifts on one holiday are one day
+});
+
 test("working days leave out weekends, non-work days and public holidays", () => {
   assert.equal(S.workingDays("2026-12-21", "2026-12-27", [1, 2, 3, 4, 5], ["2026-12-25"]), 4);
   assert.equal(S.workingDays("2026-12-21", "2026-12-27", [1, 2, 3, 4, 5, 6], []), 6);
