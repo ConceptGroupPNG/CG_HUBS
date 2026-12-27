@@ -3255,7 +3255,15 @@ function getClientHolidaysOnDate(clientName, date) {
   const client = cache.clients.find(c => getClientName(c) === clientName);
   const country = client?.POCountry;
   if (!country) return [];
-  return getHolidaysOnDate(date).filter(h => (h.Title||'').toLowerCase() === country.toLowerCase());
+  return getHolidaysOnDate(date).filter(h => isHolidayForCountry(h, country));
+}
+
+// The country on a client record is typed by hand, so it may be the full name
+// ("Papua New Guinea") or the code ("PNG"). Either one matches.
+function isHolidayForCountry(h, country) {
+  const plain = v => String(v || '').toLowerCase().replace(/[^a-z]/g, '');
+  const c = plain(country);
+  return !!c && (plain(h.Title) === c || plain(h.Abbreviation) === c);
 }
 
 // Builds the compact display string per the agreed format:
@@ -5148,6 +5156,7 @@ function buildBulkRows() {
     return { ...g, cycle, last, start, runs, block, check, holidays, canRun,
       noPayMaster: g.tmpl.filter(t => !(t.PSPMemberLookupId || t.PSPMEmberLookupId)).length,
       country: clientRec?.POCountry || '',
+      countryHolidays: cache.holidays.filter(h => isHolidayForCountry(h, clientRec?.POCountry)),
       ticked: canRun && (edit.ticked ?? !check.length) };
   }).sort((a, b) => a.client.localeCompare(b.client) || a.pg.localeCompare(b.pg));
 }
@@ -5165,6 +5174,7 @@ function renderBulkGen() {
       ...r.block.map(b => `<div style="color:var(--red);font-weight:600;">${esc(b)}</div>`),
       ...(n || r.block.length ? r.check : []).map(c => `<div style="color:#92400e;font-weight:600;">${esc(c)}</div>`),
       ...(r.holidays.length ? [more(`${r.holidays.length} on a public holiday`, r.holidays)] : []),
+      ...(n && !r.countryHolidays.length ? [`<div style="color:var(--grey-500);">Holidays not checked (client's country: ${esc(r.country || 'blank')})</div>`] : []),
       ...(n && r.noPayMaster ? [`<div>${r.noPayMaster} step${r.noPayMaster === 1 ? ' has' : 's have'} no Pay Master</div>`] : []),
     ].join('');
     return `<tr>
@@ -5182,14 +5192,16 @@ function renderBulkGen() {
   updateBulkButton();
 }
 
-// Clash warnings only work once the year's holidays have been entered
+// Clash warnings only work once the year's holidays have been entered. A
+// country with no holidays in any year isn't one PSP HUB keeps holidays for,
+// so it is only noted on the pay group's own row.
 function renderBulkHolidayWarning() {
   const missing = new Set();
-  bulkRows.filter(r => r.ticked && r.country).forEach(r => {
+  bulkRows.filter(r => r.ticked && r.countryHolidays.length).forEach(r => {
     new Set(r.runs.map(x => CalendarGen.yearOf(x.ppe))).forEach(year => {
-      const found = cache.holidays.some(h => (h.Title || '').toLowerCase() === r.country.toLowerCase() &&
-        spDateToYmd(getHolidayDate(h)).startsWith(year + '-'));
-      if (!found) missing.add(`${r.country} ${year}`);
+      if (!r.countryHolidays.some(h => spDateToYmd(getHolidayDate(h)).startsWith(year + '-'))) {
+        missing.add(`${r.countryHolidays[0].Title} ${year}`);
+      }
     });
   });
   document.getElementById('bulk-holiday-warning').innerHTML = missing.size ? `
