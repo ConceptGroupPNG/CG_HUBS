@@ -893,6 +893,7 @@
     display: flex; align-items: flex-start; gap: 10px;
     font-weight: 500;
   }
+  .alert-success { background: var(--success-light); color: #065f46; border: 1px solid #6ee7b7; }
   .alert-warning { background: var(--warning-light); color: #92400e; border: 1px solid #fcd34d; }
   .alert-info { background: var(--info-light); color: #1e40af; border: 1px solid #93c5fd; }
   .alert i { flex-shrink: 0; font-size: 16px; margin-top: 1px; }
@@ -970,6 +971,7 @@
 <script src="../shared/cg-config.js"></script>
 <script src="../shared/cg-core.js"></script>
 <script src="pay-run-match.js"></script>
+<script src="calendar-gen.js"></script>
 </head>
 <body>
 
@@ -1463,6 +1465,9 @@
           <div class="tab active" id="gctab-generate" onclick="switchGenCalTab('generate')">
             <i class="ti ti-calendar-plus" style="font-size:14px;margin-right:4px;"></i> Generate Calendar
           </div>
+          <div class="tab" id="gctab-bulk" onclick="switchGenCalTab('bulk')">
+            <i class="ti ti-calendar-event" style="font-size:14px;margin-right:4px;"></i> Bulk Generate
+          </div>
           <div class="tab" id="gctab-overview" onclick="switchGenCalTab('overview')">
             <i class="ti ti-list" style="font-size:14px;margin-right:4px;"></i> Client Overview
           </div>
@@ -1526,6 +1531,42 @@
           </div>
         </div>
         </div><!-- /gctab-generate-content -->
+
+        <div id="gctab-bulk-content" style="display:none;">
+          <div class="card">
+            <div class="card-header"><h3>Generate Calendars for Many Pay Groups</h3></div>
+            <div class="card-body">
+              <div class="ba-intro">Lists every pay group with the pay runs still to be generated up to the date you choose.
+                Check the first PPE and Pay No, tick the pay groups you want, then generate them together.
+                <strong>Pay runs that already exist are never repeated</strong>, so if anything is interrupted you can simply run it again.</div>
+              <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;margin:16px 0;">
+                <div class="form-group" style="margin:0;">
+                  <label for="bulk-until">Generate pay periods ending up to</label>
+                  <input type="date" id="bulk-until" onchange="renderBulkGen()">
+                </div>
+                <button class="btn btn-teal" id="btn-bulk-generate" onclick="runBulkGenerate()" disabled>
+                  <i class="ti ti-calendar-plus"></i> Generate
+                </button>
+                <button class="btn btn-outline" id="btn-bulk-stop" onclick="stopBulkGenerate()" style="display:none;">Stop</button>
+                <span id="bulk-progress" role="status" style="font-size:13px;font-weight:600;color:var(--navy);"></span>
+              </div>
+              <div id="bulk-result"></div>
+              <div id="bulk-holiday-warning"></div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th style="width:36px;"><input type="checkbox" id="bulk-all" onchange="bulkTickAll(this.checked)" title="Tick or untick all" aria-label="Tick or untick all pay groups"></th>
+                    <th>Client</th><th>Pay Group</th><th>Last Pay</th>
+                    <th>First PPE</th><th>First Pay No</th><th>To Generate</th><th>Check</th>
+                  </tr>
+                </thead>
+                <tbody id="bulk-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div><!-- /gctab-bulk-content -->
 
         <div id="gctab-overview-content" style="display:none;">
           <div class="card">
@@ -3255,23 +3296,6 @@ function isOverdue(val, status) {
   return d < today();
 }
 
-// date offset calculation: PayEndDate (as Excel serial) + offset days
-function calcActivityDate(payEndDateSerial, offsetDays, timeOfDay = 9, minuteOfDay = 0) {
-  const base = new Date((payEndDateSerial - 25569) * 86400000);
-  base.setDate(base.getDate() + offsetDays);
-  base.setHours(timeOfDay, minuteOfDay, 0, 0);
-  return base;
-}
-
-function dateToExcelSerial(date) {
-  return (date.getTime() / 86400000) + 25569;
-}
-
-// Adds one month to a date, correctly landing on the last day of the
-// following month if the input was itself the last day of its month.
-// Plain setMonth() overflows in this case — e.g. 31 Aug + 1 month naively
-// becomes 1 Oct (September has no 31st), not 30 Sep as a Monthly pay cycle
-// actually needs.
 // Formats a Date object as YYYY-MM-DD using its LOCAL calendar date — safe
 // for populating a <input type="date"> field. date.toISOString().slice(0,10)
 // is NOT safe for this: it converts to UTC first, which silently shifts the
@@ -3280,16 +3304,6 @@ function dateToExcelSerial(date) {
 function formatDateInputLocal(date) {
   const pad = n => String(n).padStart(2,'0');
   return `${date.getFullYear()}-${pad(date.getMonth()+1)}-${pad(date.getDate())}`;
-}
-
-function addOneMonthPreservingMonthEnd(date) {
-  const isEndOfMonth = date.getDate() === new Date(date.getFullYear(), date.getMonth()+1, 0).getDate();
-  if (isEndOfMonth) {
-    return new Date(date.getFullYear(), date.getMonth()+2, 0); // last day of the following month
-  }
-  const next = new Date(date);
-  next.setMonth(next.getMonth() + 1);
-  return next;
 }
 
 // ─────────────────────────────────────────────
@@ -4955,18 +4969,10 @@ function onGenPayGroupChange() {
 
   const lastPayNo = existing.length ? (existing[0].PayNo || 0) : 0;
 
-  // Get last PPE and calculate next one based on cycle
+  // Next PPE for this cycle (see calendar-gen.js)
   const lastPPERaw = existing.length ? existing[0].PayEnddate : null;
-  let nextPPE = null;
-  if (lastPPERaw) {
-    const lastPPE = spDateToDate(lastPPERaw);
-    nextPPE = new Date(lastPPE);
-    if (cycle.toUpperCase().includes('FORT')) {
-      nextPPE.setDate(nextPPE.getDate() + 14);
-    } else if (cycle.toUpperCase().includes('MONTH')) {
-      nextPPE = addOneMonthPreservingMonthEnd(nextPPE);
-    }
-  }
+  const suggested = CalendarGen.suggestStart(genRecords(client, pg), cycle);
+  const nextPPE = suggested ? ymdToDate(suggested.ppe) : null;
 
   // Remember the last pay run so the suggestion can be redone if the
   // Starting PPE is changed by hand (see onGenPPEChange).
@@ -4984,6 +4990,354 @@ function onGenPayGroupChange() {
 
   // Preview with Add/Edit/Delete
   renderTemplatePreview(client, pg, tmpl);
+}
+
+// ── Shared by Generate Calendar and Bulk Generate ──
+const ymdToDate = ymd => { const [y, m, d] = ymd.split('-').map(Number); return new Date(y, m - 1, d); };
+
+// A SharePoint date as "YYYY-MM-DD" (local day), or '' if there isn't one
+function spDateToYmd(v) {
+  const d = spDateToDate(v);
+  return d && !isNaN(d) ? formatDateInputLocal(d) : '';
+}
+
+// The pay runs already generated for a pay group, from PSP_Billing
+function genRecords(client, pg) {
+  return cache.billing
+    .filter(b => b.PSPClient === client && getPayGroup(b) === pg)
+    .map(b => ({ ppe: spDateToYmd(b.PayEnddate), payNo: Number(b.PayNo) || 0 }))
+    .filter(r => r.ppe);
+}
+
+// When a template step falls for a pay period: PPE + Offset, at the time of
+// day held on the template (its date part means nothing here), else 9am.
+function templateActivityDate(t, ppe) {
+  const time = spDateToDate(t.ActivityDateTime);
+  const ok = time && !isNaN(time);
+  const d = ymdToDate(ppe);
+  d.setDate(d.getDate() + (Number(t.Offset) || 0));
+  d.setHours(ok ? time.getHours() : 9, ok ? time.getMinutes() : 0, 0, 0);
+  return d;
+}
+
+function calendarFields(t, run) {
+  const actDate = templateActivityDate(t, run.ppe);
+  const fields = {
+    PSPClient: t.PSPClient,
+    PayGroup: t.PayGroup,
+    PayNo: run.payNo,
+    PayEndDate: new Date(run.ppe).toISOString(),
+    Order0: getOrder(t),
+    ActivityMilestone: t.ActivityMilestone,
+    Offset: t.Offset,
+    ActivityDateTime: actDate.toISOString(),
+    ActivityDateTimeNo: parseInt(formatDateInputLocal(actDate).replace(/-/g,''), 10),
+    Act_Status: 'Not Started',
+    ClientBAU: t.ClientBAU,
+    IntExt: t.IntExt,
+    Contact: t.Contact,
+    SLA: t.SLA,
+    Cycle: t.Cycle,
+    PayrollYear: CalendarGen.yearOf(run.ppe),
+  };
+  // Pay Master, copied from the template. The template list's Person column is
+  // "PSPMember"; the calendar list's is "PSPMEmber" (a typo made when that
+  // list was created).
+  const memberId = t.PSPMemberLookupId || t.PSPMEmberLookupId;
+  if (memberId) fields.PSPMEmberLookupId = parseInt(memberId, 10);
+  return fields;
+}
+
+function billingFields(client, pg, run) {
+  return {
+    PSPClient: client,
+    'Pay_x0020_Group': pg,
+    PayNo: run.payNo,
+    PayEnddate: new Date(run.ppe).toISOString(),
+    BillingMonth: ymdToDate(run.ppe).toLocaleDateString('en-GB', {month: 'long'}),
+    PayrollYear: CalendarGen.yearOf(run.ppe),
+    EmployeesPayslips: 0,
+    Nationals: 0,
+    Expatriate: 0,
+    NewHires: 0,
+    Terminations: 0,
+    NonUpdateCharge: 0,
+    LayOff: 0,
+    CeaseLayOff: 0,
+    Process: false,
+    Metrics: false,
+    NominateForBilling: false,
+    Billing: false,
+  };
+}
+
+// ── Bulk Generate tab ──
+// Each pay run's activities are saved first and its billing record last, so a
+// billing record means the run is complete. An interrupted run has none: it is
+// offered again next time and only its missing activities are added.
+let bulkRunning = false, bulkStop = false;
+let bulkRows = [];
+let bulkEdits = {};    // changes made on the page, by pay group: { ppe, payNo, ticked }
+const bulkKey = (client, pg) => client + '||' + pg;
+const stepKey = i => getOrder(i) + '|' + (i.ActivityMilestone || '');
+
+function existingRunActivities(client, pg, run) {
+  return cache.calendar.filter(a => a.PSPClient === client && a.PayGroup === pg &&
+    Number(a.PayNo) === run.payNo && spDateToYmd(a.PayEndDate) === run.ppe);
+}
+
+async function loadBulkGen() {
+  const until = document.getElementById('bulk-until');
+  if (!until.value) {                       // about three months ahead, at a month end
+    const t = today();
+    until.value = formatDateInputLocal(new Date(t.getFullYear(), t.getMonth() + 4, 0));
+  }
+  document.getElementById('btn-bulk-generate').disabled = true;
+  document.getElementById('bulk-tbody').innerHTML = '<tr><td colspan="8"><div class="loading"><div class="spinner"></div></div></td></tr>';
+  try {
+    await refreshBulkData();
+    renderBulkGen();
+  } catch (e) {
+    bulkRows = [];
+    document.getElementById('bulk-tbody').innerHTML = `<tr><td colspan="8">Could not load the pay groups: ${CG.esc(e.message)}. Click Refresh to try again.</td></tr>`;
+  }
+}
+
+async function refreshBulkData() {
+  const [activities, billing, calendar, clients, holidays] = await Promise.all([
+    getItems('activities', '', 5000, ['PSPMEmber']), getItems('billing'),
+    getItems('calendar', '', 5000, ['PSPMEmber']), getItems('clients'), getItems('holidays'),
+  ]);
+  Object.assign(cache, { activities, billing, calendar, clients, holidays });
+}
+
+function buildBulkRows() {
+  const until = document.getElementById('bulk-until').value;
+  const groups = {};
+  cache.activities.forEach(t => {
+    if (!t.PSPClient || !t.PayGroup) return;
+    const k = bulkKey(t.PSPClient, t.PayGroup);
+    (groups[k] = groups[k] || { key: k, client: t.PSPClient, pg: t.PayGroup, tmpl: [] }).tmpl.push(t);
+  });
+  return Object.values(groups).map(g => {
+    g.tmpl.sort((a, b) => (getOrder(a) || 0) - (getOrder(b) || 0));
+    const cycle = g.tmpl[0].Cycle || '';
+    const records = genRecords(g.client, g.pg);
+    const last = CalendarGen.mainRuns(records)[0] || null;
+    const edit = bulkEdits[g.key] || {};
+    const suggested = CalendarGen.suggestStart(records, cycle) || { ppe: '', payNo: '' };
+    const start = { ppe: edit.ppe ?? suggested.ppe, payNo: edit.payNo ?? suggested.payNo };
+    const clientRec = cache.clients.find(c => getClientName(c) === g.client);
+
+    let runs = [], block = [], check = [];
+    if (!CalendarGen.cycleType(cycle)) block.push(`Cycle "${cycle || 'blank'}" not recognised`);
+    else if (!start.ppe || !start.payNo) block.push(last ? 'Enter the first PPE and Pay No' : 'No earlier pays - enter the first PPE and Pay No');
+    else if (until) {
+      runs = CalendarGen.listRuns({ start, cycle, until, records });
+      ({ block, check } = CalendarGen.reviewRuns({ runs, records, cycle, today: formatDateInputLocal(new Date()) }));
+    }
+    if (clientRec && (clientRec.ClientStatus || 'Active') !== 'Active') check.push('Client is inactive');
+
+    const holidays = [];
+    runs.forEach(run => g.tmpl.forEach(t => {
+      const date = templateActivityDate(t, run.ppe);
+      const hols = getClientHolidaysOnDate(g.client, date);
+      if (hols.length) holidays.push(`Pay ${run.payNo}: ${t.ActivityMilestone} on ${fmtDate(date)} — ${formatHolidayIndicator(hols)}`);
+    }));
+    const canRun = runs.length > 0 && !block.length;
+    return { ...g, cycle, last, start, runs, block, check, holidays, canRun,
+      noPayMaster: g.tmpl.filter(t => !(t.PSPMemberLookupId || t.PSPMEmberLookupId)).length,
+      country: clientRec?.POCountry || '',
+      ticked: canRun && (edit.ticked ?? !check.length) };
+  }).sort((a, b) => a.client.localeCompare(b.client) || a.pg.localeCompare(b.pg));
+}
+
+function renderBulkGen() {
+  if (bulkRunning) return;
+  bulkRows = buildBulkRows();
+  const esc = CG.esc;
+  const more = (label, lines) => `<details><summary style="cursor:pointer;">${label}</summary><div style="font-size:12px;line-height:1.6;padding-top:4px;">${lines.map(esc).join('<br>')}</div></details>`;
+  document.getElementById('bulk-tbody').innerHTML = bulkRows.map((r, i) => {
+    const n = r.runs.length;
+    const runs = !n ? (r.block.length ? '—' : '<span style="color:var(--grey-500);">Nothing to generate</span>')
+      : more(`<strong>${n} pay run${n === 1 ? '' : 's'}</strong>`, r.runs.map(x => `Pay ${x.payNo} — PPE ${fmtDate(ymdToDate(x.ppe))}`));
+    const notes = [
+      ...r.block.map(b => `<div style="color:var(--red);font-weight:600;">${esc(b)}</div>`),
+      ...(n || r.block.length ? r.check : []).map(c => `<div style="color:#92400e;font-weight:600;">${esc(c)}</div>`),
+      ...(r.holidays.length ? [more(`${r.holidays.length} on a public holiday`, r.holidays)] : []),
+      ...(n && r.noPayMaster ? [`<div>${r.noPayMaster} step${r.noPayMaster === 1 ? ' has' : 's have'} no Pay Master</div>`] : []),
+    ].join('');
+    return `<tr>
+      <td><input type="checkbox" ${r.ticked ? 'checked' : ''} ${r.canRun ? '' : 'disabled'} onchange="bulkEdit(${i},'ticked',this.checked)" aria-label="Generate ${esc(r.pg)}"></td>
+      <td><strong style="color:var(--navy);">${esc(r.client)}</strong></td>
+      <td>${esc(r.pg)}<div style="font-size:11px;color:var(--grey-500);">${esc(r.cycle)}</div></td>
+      <td style="white-space:nowrap;">${r.last ? `Pay ${r.last.payNo}<div style="font-size:11px;color:var(--grey-500);">${fmtDate(ymdToDate(r.last.ppe))}</div>` : '—'}</td>
+      <td><input type="date" value="${r.start.ppe}" onchange="bulkEdit(${i},'ppe',this.value)" aria-label="First PPE for ${esc(r.pg)}" style="width:140px;"></td>
+      <td><input type="number" min="1" value="${r.start.payNo}" onchange="bulkEdit(${i},'payNo',this.value)" aria-label="First Pay No for ${esc(r.pg)}" style="width:70px;"></td>
+      <td>${runs}</td>
+      <td style="font-size:12px;min-width:170px;">${notes || '—'}</td>
+    </tr>`;
+  }).join('') || '<tr><td colspan="8"><div class="empty-state"><p>No activity templates found</p></div></td></tr>';
+  renderBulkHolidayWarning();
+  updateBulkButton();
+}
+
+// Clash warnings only work once the year's holidays have been entered
+function renderBulkHolidayWarning() {
+  const missing = new Set();
+  bulkRows.filter(r => r.ticked && r.country).forEach(r => {
+    new Set(r.runs.map(x => CalendarGen.yearOf(x.ppe))).forEach(year => {
+      const found = cache.holidays.some(h => (h.Title || '').toLowerCase() === r.country.toLowerCase() &&
+        spDateToYmd(getHolidayDate(h)).startsWith(year + '-'));
+      if (!found) missing.add(`${r.country} ${year}`);
+    });
+  });
+  document.getElementById('bulk-holiday-warning').innerHTML = missing.size ? `
+    <div class="alert alert-warning"><i class="ti ti-alert-triangle"></i>
+      <div>No public holidays are recorded for <strong>${CG.esc([...missing].sort().join(', '))}</strong>, so clashes can't be shown.
+      Add them in Administration &gt; Public Holidays first.</div></div>` : '';
+}
+
+function updateBulkButton() {
+  const chosen = bulkRows.filter(r => r.ticked);
+  const runs = chosen.reduce((n, r) => n + r.runs.length, 0);
+  const btn = document.getElementById('btn-bulk-generate');
+  btn.disabled = bulkRunning || !runs;
+  btn.innerHTML = `<i class="ti ti-calendar-plus"></i> Generate${runs ? ` ${runs} pay run${runs === 1 ? '' : 's'} for ${chosen.length} pay group${chosen.length === 1 ? '' : 's'}` : ''}`;
+  const all = document.getElementById('bulk-all');
+  const ready = bulkRows.filter(r => r.canRun && !r.check.length);
+  all.checked = ready.length > 0 && ready.every(r => r.ticked);
+  all.indeterminate = !all.checked && chosen.length > 0;
+}
+
+function bulkEdit(i, field, value) {
+  if (bulkRunning) return;
+  const r = bulkRows[i];
+  const edit = bulkEdits[r.key] = bulkEdits[r.key] || {};
+  if (field === 'ticked') edit.ticked = r.ticked = value;
+  else if (field === 'payNo') edit.payNo = parseInt(value, 10) || '';
+  else {
+    edit.ppe = value;
+    // The Pay No restarts if the new date moves the first run into another year
+    if (value && r.last) edit.payNo = CalendarGen.yearOf(value) > CalendarGen.yearOf(r.last.ppe) ? 1 : r.last.payNo + 1;
+  }
+  if (field === 'ticked') { renderBulkHolidayWarning(); updateBulkButton(); } else renderBulkGen();
+}
+
+function bulkTickAll(on) {
+  if (bulkRunning) return;
+  // Ticking all leaves out the pay groups that need checking; tick those one by one
+  bulkRows.forEach(r => { if (r.canRun) (bulkEdits[r.key] = bulkEdits[r.key] || {}).ticked = on && !r.check.length; });
+  renderBulkGen();
+}
+
+function stopBulkGenerate() {
+  bulkStop = true;
+  document.getElementById('bulk-progress').textContent = 'Stopping…';
+}
+
+// Runs fn over items, a few at a time. Waits for all, then throws the first error.
+async function inParallel(items, size, fn) {
+  let next = 0, failed = null;
+  await Promise.all(Array.from({ length: size }, async () => {
+    while (next < items.length && !failed) {
+      const item = items[next++];
+      try { await fn(item); } catch (e) { failed = failed || e; }
+    }
+  }));
+  if (failed) throw failed;
+}
+
+const bulkLeaveWarning = e => { e.preventDefault(); e.returnValue = ''; };
+
+async function runBulkGenerate() {
+  if (bulkRunning) return;
+  const progress = document.getElementById('bulk-progress');
+  const result = document.getElementById('bulk-result');
+  const describe = rows => rows.map(r => r.key + JSON.stringify(r.runs)).join();
+  const before = describe(bulkRows.filter(r => r.ticked));
+
+  // Read SharePoint again: someone else may have generated some of these
+  document.getElementById('btn-bulk-generate').disabled = true;
+  progress.textContent = 'Checking…';
+  try { await refreshBulkData(); } catch (e) {
+    progress.textContent = '';
+    updateBulkButton();
+    showToast('Could not check the existing calendars: ' + e.message, 'error');
+    return;
+  }
+  renderBulkGen();
+  progress.textContent = '';
+  const chosen = bulkRows.filter(r => r.ticked);
+  if (describe(chosen) !== before) {
+    showToast('Calendars have changed since this list was loaded. It has been updated — please check it and click Generate again.', 'error');
+    return;
+  }
+  const total = chosen.reduce((n, r) => n + r.runs.length, 0);
+  const activities = chosen.reduce((n, r) => n + r.runs.length * r.tmpl.length, 0);
+  const ok = await pspConfirm(`Generate <strong>${total} pay run${total === 1 ? '' : 's'}</strong> (up to ${activities} activities) for <strong>${chosen.length} pay group${chosen.length === 1 ? '' : 's'}</strong>, up to ${fmtDate(ymdToDate(document.getElementById('bulk-until').value))}?<br><br>Keep this tab open until it finishes.`, 'Bulk Generate');
+  if (!ok) return;
+
+  bulkRunning = true; bulkStop = false;
+  updateBulkButton();
+  result.innerHTML = '';
+  document.getElementById('btn-bulk-stop').style.display = '';
+  document.querySelectorAll('#gctab-bulk-content input').forEach(el => { el.disabled = true; });
+  window.addEventListener('beforeunload', bulkLeaveWarning);
+  let done = 0;
+  const attempted = [], problems = [];
+  for (const r of chosen) {
+    for (const run of r.runs) {
+      if (bulkStop) break;
+      progress.textContent = `${done} of ${total} pay runs done — ${r.pg} Pay ${run.payNo}…`;
+      attempted.push({ r, run });
+      try {
+        const missing = CalendarGen.missingSteps(r.tmpl, existingRunActivities(r.client, r.pg, run), stepKey);
+        await inParallel(missing, 4, t => createItem('calendar', calendarFields(t, run)));
+        await createItem('billing', billingFields(r.client, r.pg, run));
+        done++;
+      } catch (e) {
+        problems.push(`${r.client} ${r.pg}, Pay ${run.payNo}: ${e.message === 'SESSION_EXPIRED' ? 'your sign-in expired' : e.message}`);
+        if (e.message === 'SESSION_EXPIRED') bulkStop = true;
+        break;   // later runs of this pay group wait until this one is complete
+      }
+    }
+    if (bulkStop) break;
+  }
+
+  // Read everything back and check that each finished run is there, once
+  progress.textContent = 'Checking what was saved…';
+  let checked = true;
+  try {
+    await refreshBulkData();
+    attempted.forEach(({ r, run }) => {
+      const name = `${r.client} ${r.pg}, Pay ${run.payNo}`;
+      if (problems.some(p => p.startsWith(name + ':'))) return;
+      const saved = existingRunActivities(r.client, r.pg, run);
+      const missing = CalendarGen.missingSteps(r.tmpl, saved, stepKey).length;
+      const extra = CalendarGen.missingSteps(saved, r.tmpl, stepKey).length;
+      const bills = genRecords(r.client, r.pg).filter(b => b.ppe === run.ppe && b.payNo === run.payNo).length;
+      if (missing) problems.push(`${name}: ${missing} activit${missing === 1 ? 'y is' : 'ies are'} missing`);
+      if (extra) problems.push(`${name}: ${extra} more activit${extra === 1 ? 'y' : 'ies'} than its template`);
+      if (bills !== 1) problems.push(`${name}: ${bills || 'no'} billing records (there should be 1)`);
+    });
+  } catch (e) { checked = false; }
+
+  window.removeEventListener('beforeunload', bulkLeaveWarning);
+  bulkRunning = false;
+  progress.textContent = '';
+  document.getElementById('btn-bulk-stop').style.display = 'none';
+  document.getElementById('bulk-until').disabled = false;
+  document.getElementById('bulk-all').disabled = false;
+  chosen.forEach(r => { delete bulkEdits[r.key]; });
+  renderBulkGen();
+  const good = checked && !problems.length && done === total;
+  result.innerHTML = `<div class="alert ${good ? 'alert-success' : 'alert-warning'}"><i class="ti ${good ? 'ti-circle-check' : 'ti-alert-triangle'}"></i><div>
+    <strong>${done} of ${total} pay runs generated${good ? ' and checked' : ''}.</strong>
+    ${problems.length ? '<br>' + problems.map(CG.esc).join('<br>') : ''}
+    ${checked ? '' : '<br>The final check could not be done. Click Refresh to see what is still to be generated.'}
+    ${done < total ? '<br>Anything not finished is still listed below. Tick it and click Generate again; nothing will be repeated.' : ''}
+  </div></div>`;
 }
 
 // ── Pay numbers restart at 1 each year ──
@@ -5026,6 +5380,9 @@ async function generateCalendar() {
   if (!tmpl.length) { showToast('No template found', 'error'); return; }
 
   const cycle = (tmpl[0].Cycle || '').toUpperCase();
+  if (bulkRunning) { showToast('Bulk Generate is still running — please wait for it to finish', 'error'); return; }
+  if (genRecords(client, pg).some(r => r.ppe === startPPEStr && r.payNo === startPayNo) &&
+      !await pspConfirm(`Pay ${startPayNo} with PPE ${fmtDate(startPPEStr)} has <strong>already been generated</strong> for ${CG.esc(pg)}. Generating it again will create a second copy. Continue?`, 'Already Generated')) return;
   const btn = document.getElementById('btn-generate');
   btn.disabled = true;
   btn.innerHTML = '<i class="ti ti-loader-2" style="animation:spin 0.7s linear infinite"></i> Generating...';
@@ -5033,92 +5390,37 @@ async function generateCalendar() {
   let totalCreated = 0;
   let assignedCount = 0, unassignedCount = 0;   // activities given / not given a Pay Master from the template
   let holidayLandings = [];
-  let currentPPE = new Date(startPPEStr);
-  let currentPayNo = startPayNo;
+  let billingFailed = 0;
+  const runs = CalendarGen.listRuns({
+    start: { ppe: startPPEStr, payNo: startPayNo }, cycle, count: periods, records: genRecords(client, pg),
+  });
   const generatedRuns = [];   // [{ year, payNo }] for the summary message
 
-  for (let p = 0; p < periods; p++) {
-    generatedRuns.push({ year: currentPPE.getFullYear(), payNo: currentPayNo });
-    const payEndSerial = dateToExcelSerial(currentPPE);
+  for (const run of runs) {
+    generatedRuns.push({ year: CalendarGen.yearOf(run.ppe), payNo: run.payNo });
     for (const t of tmpl) {
-      // Use the time-of-day stored on the template itself (PSP_Activities_Templates.ActivityDateTime)
-      // rather than defaulting everyone to 9am — the template's own date portion is irrelevant here
-      // (that's recalculated from this pay period's PPE + Offset), only its time-of-day matters.
-      const tmplTime = spDateToDate(t.ActivityDateTime);
-      const tmplHour = tmplTime && !isNaN(tmplTime) ? tmplTime.getHours() : 9;
-      const tmplMinute = tmplTime && !isNaN(tmplTime) ? tmplTime.getMinutes() : 0;
-      const actDate = calcActivityDate(payEndSerial, t.Offset || 0, tmplHour, tmplMinute);
+      const actDate = templateActivityDate(t, run.ppe);
       const hols = getClientHolidaysOnDate(client, actDate);
       if (hols.length) {
-        holidayLandings.push({ milestone: t.ActivityMilestone, payNo: currentPayNo, date: actDate, holidays: hols });
+        holidayLandings.push({ milestone: t.ActivityMilestone, payNo: run.payNo, date: actDate, holidays: hols });
       }
-      // The template list's Person column is "PSPMember"; the calendar list's
-      // is "PSPMEmber" (a typo made when that list was created). This used to
-      // read the calendar's spelling from the template, so it never found the
-      // Pay Master and every generated activity was left unassigned.
-      const tmplMemberId = t.PSPMemberLookupId || t.PSPMEmberLookupId;
-      const memberLookupId = tmplMemberId ? parseInt(tmplMemberId, 10) : null;
-      const fields = {
-        PSPClient: t.PSPClient,
-        PayGroup: t.PayGroup,
-        PayNo: currentPayNo,
-        PayEndDate: currentPPE.toISOString(),
-        Order0: getOrder(t),
-        ActivityMilestone: t.ActivityMilestone,
-        Offset: t.Offset,
-        ActivityDateTime: actDate.toISOString(),
-        ActivityDateTimeNo: parseInt(formatDateInputLocal(actDate).replace(/-/g,''), 10),
-        Act_Status: 'Not Started',
-        ClientBAU: t.ClientBAU,
-        IntExt: t.IntExt,
-        Contact: t.Contact,
-        SLA: t.SLA,
-        Cycle: t.Cycle,
-        PayrollYear: currentPPE.getFullYear(),
-      };
-      // Pay Master copied from this template activity, set as the activity is created
-      if (memberLookupId) fields.PSPMEmberLookupId = memberLookupId;
+      const fields = calendarFields(t, run);
       try {
         await createItem('calendar', fields);
         totalCreated++;
-        if (memberLookupId) assignedCount++; else unassignedCount++;
+        if (fields.PSPMEmberLookupId) assignedCount++; else unassignedCount++;
       } catch(e) {
-        showToast(`Error on Pay ${currentPayNo} step ${getOrder(t)}: ${e.message}`, 'error');
+        showToast(`Error on Pay ${run.payNo} step ${getOrder(t)}: ${e.message}`, 'error');
       }
     }
     // Create one PSP_Billing stub record for this pay period
     try {
-      await createItem('billing', {
-        PSPClient: client,
-        'Pay_x0020_Group': pg,
-        PayNo: currentPayNo,
-        PayEnddate: currentPPE.toISOString(),
-        BillingMonth: currentPPE.toLocaleDateString('en-GB', {month: 'long'}),
-        PayrollYear: currentPPE.getFullYear(),
-        EmployeesPayslips: 0,
-        Nationals: 0,
-        Expatriate: 0,
-        NewHires: 0,
-        Terminations: 0,
-        NonUpdateCharge: 0,
-        LayOff: 0,
-        CeaseLayOff: 0,
-        Process: false,
-        Metrics: false,
-        NominateForBilling: false,
-        Billing: false,
-      });
+      await createItem('billing', billingFields(client, pg, run));
     } catch(e) {
-      console.warn(`Could not create billing stub for Pay ${currentPayNo}:`, e);
+      billingFailed++;
+      console.warn(`Could not create billing stub for Pay ${run.payNo}:`, e);
     }
-
-    btn.innerHTML = `<i class="ti ti-loader-2" style="animation:spin 0.7s linear infinite"></i> Generated Pay ${currentPayNo} (${p+1}/${periods})...`;
-    let nextPPE = new Date(currentPPE);
-    if (cycle.includes('FORT')) nextPPE.setDate(nextPPE.getDate() + 14);
-    else if (cycle.includes('MONTH')) nextPPE = addOneMonthPreservingMonthEnd(nextPPE);
-    // The first pay period ending in a new year is Pay 1
-    currentPayNo = nextPPE.getFullYear() > currentPPE.getFullYear() ? 1 : currentPayNo + 1;
-    currentPPE = nextPPE;
+    btn.innerHTML = `<i class="ti ti-loader-2" style="animation:spin 0.7s linear infinite"></i> Generated Pay ${run.payNo} (${generatedRuns.length}/${runs.length})...`;
   }
 
   cache.calendar = await getItems('calendar', '', 5000, ['PSPMEmber']);
@@ -5132,8 +5434,11 @@ async function generateCalendar() {
     if (g && g.year === r.year) g.last = r.payNo; else byYear.push({ year: r.year, first: r.payNo, last: r.payNo });
   });
   const label = byYear.map(g => (g.first === g.last ? `Pay ${g.first}` : `Pay ${g.first}–${g.last}`) + (byYear.length > 1 ? ` (${g.year})` : '')).join(' and ');
-  showToast(`✓ Created ${totalCreated} activities for ${pg} ${label} — billing records initialised` +
+  showToast(`✓ Created ${totalCreated} activities for ${pg} ${label}` + (billingFailed ? '' : ' — billing records initialised') +
     (unassignedCount ? ` · ${unassignedCount} have no Pay Master because their template activity has none` : ''), 'success');
+  if (billingFailed) {
+    await pspConfirm(`<strong>${billingFailed} billing record${billingFailed === 1 ? '' : 's'} could not be saved</strong> for ${CG.esc(pg)} ${label}. Please add ${billingFailed === 1 ? 'it' : 'them'} on the Billing Metrics page (Add Pay Run).`, 'Billing Records Missing');
+  }
 
   if (holidayLandings.length) {
     const lines = holidayLandings.map(h =>
@@ -5190,7 +5495,7 @@ let currentGenCalTab = 'generate';
 // ── Client Overview tab (Generate Calendar page) ──
 function switchGenCalTab(tab) {
   currentGenCalTab = tab;
-  const tabs = { generate: 'gctab-generate-content', overview: 'gctab-overview-content' };
+  const tabs = { generate: 'gctab-generate-content', bulk: 'gctab-bulk-content', overview: 'gctab-overview-content' };
   Object.entries(tabs).forEach(([key, contentId]) => {
     const tabBtn = document.getElementById('gctab-' + key);
     const contentEl = document.getElementById(contentId);
@@ -5198,6 +5503,7 @@ function switchGenCalTab(tab) {
     if (contentEl) contentEl.style.display = key === tab ? '' : 'none';
   });
   if (tab === 'overview') renderGenCalOverview();
+  if (tab === 'bulk' && !bulkRunning) loadBulkGen();
 }
 
 let lastGenCalOverviewItems = [];
