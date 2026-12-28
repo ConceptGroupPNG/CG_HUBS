@@ -56,10 +56,11 @@ on an outside CDN. Do not edit it; to upgrade, add the new version's file, then 
 page, both `sw.js` files (and their `CACHE_NAME`) and `tests/msal-local.test.js`.
 
 `shared/lib/` holds unmodified copies of the other libraries that used to come from the
-jsDelivr CDN (from their npm packages, licences alongside): `docx` and `file-saver` (Word
-documents, CSA and SLA), `pdfjs` (Import from PDF, CSA) and `tabler-icons` (Training). Each
-folder name carries the version. No page may load anything from jsDelivr
-(`tests/no-jsdelivr.test.js`).
+jsDelivr and cdnjs CDNs (from their npm packages, with their licences): `docx` and
+`file-saver` (Word documents, CSA and SLA), `pdfjs` (Import from PDF, CSA), `tabler-icons`
+(Training), `chartjs` (charts, Training and PSP), `chartjs-datalabels` (PSP), `xlsx` (Excel,
+Training and CG Time) and `qrcode` (certificates, Training). Each folder name carries the
+version. No page may load anything from those CDNs (`tests/no-cdn.test.js`).
 
 The tests in `tests/` run automatically on every pull request (green tick = passed).
 To run them yourself: `node --test tests/*.test.js`
