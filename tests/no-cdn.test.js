@@ -1,5 +1,6 @@
 // jsDelivr's bot check blocked our connection on 28 Dec 2026, so no page may
-// load anything from it, and every library copy a page points at must exist.
+// load anything from it or another public CDN, and every library copy a page
+// points at must exist.
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert");
@@ -11,10 +12,11 @@ const APPS = ["", "training", "psp", "csa", "sla", "time", "mobile", "attendance
 
 for (const app of APPS) {
   const page = path.join(app, "index.html");
-  test(page + " uses no jsDelivr address and its local libraries exist", () => {
+  test(page + " uses no CDN address and its local libraries exist", () => {
     const html = fs.readFileSync(path.join(ROOT, page), "utf8");
-    assert.ok(!html.includes("cdn.jsdelivr.net"), "still loads something from jsDelivr");
-    for (const [, ref] of html.matchAll(/(?:src|href)="((?:\.\.\/)?shared\/lib\/[^"]+)"/g))
+    for (const cdn of ["cdn.jsdelivr.net", "cdnjs.cloudflare.com", "unpkg.com"])
+      assert.ok(!html.includes(cdn), "still loads something from " + cdn);
+    for (const [, ref] of html.matchAll(/["']((?:\.\.\/)?shared\/lib\/[^"'`$]+)["']/g))
       assert.ok(fs.existsSync(path.join(ROOT, app, ref)), "missing file: " + ref);
   });
 }

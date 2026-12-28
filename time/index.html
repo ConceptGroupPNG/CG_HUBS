@@ -5403,7 +5403,7 @@ async function saveEmployeeTimeEntriesByDay(dateStr, period, rows, activeEmploye
    Days with no Time In/Out are skipped — an existing record is never
    deleted by an upload.
    ============================================================ */
-const XLSX_LIB_URL = "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"; // same copy CG Training uses
+const XLSX_LIB_URL = "../shared/lib/xlsx-0.18.5/xlsx.full.min.js"; // same copy CG Training uses
 let _xlsxLoading = null;
 function ensureXlsxLib(){
   if(window.XLSX) return Promise.resolve();
