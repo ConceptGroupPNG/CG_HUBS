@@ -2,7 +2,7 @@
    CG HUBS - shared core library, used by every app in this repository.
 
    Load order in each app's page:
-     1. MSAL Browser 3.x   <script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@3.28.1/lib/msal-browser.min.js"></script>
+     1. shared/msal-browser-3.28.1.min.js  (Microsoft's sign-in library - our own copy, not a CDN)
      2. shared/cg-config.js
      3. shared/cg-core.js
      4. the app's own script

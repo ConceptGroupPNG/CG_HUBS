@@ -1,13 +1,13 @@
 // CG Time Attendance — minimal app-shell service worker.
 // Only caches this app's own files (so it opens instantly and is
-// installable). Never touches Microsoft Graph, sign-in, geolocation, or
-// the MSAL CDN script — those always go straight to the network.
+// installable). Never touches Microsoft Graph, geolocation, or the
+// Microsoft sign-in pages — those always go straight to the network.
 // Bump this version string any time index.html (or any other shell file)
 // changes — that's what makes the browser notice this file differs, install
 // the new service worker, and evict the old cached copy. Without a bump,
 // phones that already visited keep serving the stale cached index.html
 // indefinitely, even after the repo itself is updated.
-const CACHE_NAME = "cg-hubs-attendance-v5";
+const CACHE_NAME = "cg-hubs-attendance-v6";
 const SHELL_FILES = [
   "./",
   "./index.html",
@@ -18,6 +18,7 @@ const SHELL_FILES = [
   "./icons/icon-512.png",
   "./icons/icon-512-maskable.png",
   "./icons/apple-touch-icon.png",
+  "../shared/msal-browser-3.28.1.min.js",
   "../shared/cg-config.js",
   "../shared/cg-core.js",
 ];

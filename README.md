@@ -37,7 +37,8 @@ Nobody uploads files directly to `main`.
 
 ## Shared core library
 
-Every app loads `shared/cg-config.js` then `shared/cg-core.js`, which provides one global, `CG`:
+Every app loads `shared/msal-browser-3.28.1.min.js`, `shared/cg-config.js`, then
+`shared/cg-core.js`, which provides one global, `CG`:
 
 | Part | What it does |
 |---|---|
@@ -48,6 +49,11 @@ Every app loads `shared/cg-config.js` then `shared/cg-core.js`, which provides o
 | `CG.holidays` | Public holidays for every Hub, read from PSP HUB's `PSP_Public_Holidays` list (the one source of truth) |
 | `CG.appAllowed` | On / off / preview switches from `cg-config.js` |
 | `CG.telemetry` | Usage and error reporting to Mission Control (one row per visit, own rows only, 90 days) |
+
+`shared/msal-browser-3.28.1.min.js` is an unmodified copy of Microsoft's sign-in library
+(npm package `@azure/msal-browser`, MIT licence). It is kept here so sign-in never depends
+on an outside CDN. Do not edit it; to upgrade, add the new version's file, then update every
+page, both `sw.js` files (and their `CACHE_NAME`) and `tests/msal-local.test.js`.
 
 The tests in `tests/` run automatically on every pull request (green tick = passed).
 To run them yourself: `node --test tests/*.test.js`
