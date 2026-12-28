@@ -13,8 +13,8 @@
 <script src="../shared/cg-config.js"></script>
 <script src="../shared/cg-core.js"></script>
 <script src="pdf-import.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.umd.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/file-saver@2.0.5/dist/FileSaver.min.js"></script>
+<script src="../shared/lib/docx-8.5.0/index.umd.js"></script>
+<script src="../shared/lib/file-saver-2.0.5/FileSaver.min.js"></script>
 <style>
   :root{
     --navy:#1a2744;
@@ -4914,7 +4914,7 @@ const PDFJS_VERSION = "4.10.38";
 let pdfjsLibPromise = null;
 function loadPdfJs(){
   if(!pdfjsLibPromise){
-    const base = `https://cdn.jsdelivr.net/npm/pdfjs-dist@${PDFJS_VERSION}/build/`;
+    const base = new URL(`../shared/lib/pdfjs-${PDFJS_VERSION}/`, document.baseURI).href;
     pdfjsLibPromise = import(base + "pdf.min.mjs").then(lib => {
       lib.GlobalWorkerOptions.workerSrc = base + "pdf.worker.min.mjs";
       return lib;

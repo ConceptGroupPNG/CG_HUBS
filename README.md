@@ -55,6 +55,12 @@ Every app loads `shared/msal-browser-3.28.1.min.js`, `shared/cg-config.js`, then
 on an outside CDN. Do not edit it; to upgrade, add the new version's file, then update every
 page, both `sw.js` files (and their `CACHE_NAME`) and `tests/msal-local.test.js`.
 
+`shared/lib/` holds unmodified copies of the other libraries that used to come from the
+jsDelivr CDN (from their npm packages, licences alongside): `docx` and `file-saver` (Word
+documents, CSA and SLA), `pdfjs` (Import from PDF, CSA) and `tabler-icons` (Training). Each
+folder name carries the version. No page may load anything from jsDelivr
+(`tests/no-jsdelivr.test.js`).
+
 The tests in `tests/` run automatically on every pull request (green tick = passed).
 To run them yourself: `node --test tests/*.test.js`
 
