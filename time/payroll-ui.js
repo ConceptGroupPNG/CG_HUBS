@@ -970,7 +970,7 @@ function resultBreakdownHtml(r, cmpRow){
   const dedTotal = dedRows.reduce((s, d) => s + d[3], 0);
   const dedHtml = `<table class="pay-bd-t"><thead><tr><th>Code</th><th>What</th><th></th><th>Amount</th></tr></thead><tbody>${dedRows.map(d => `<tr><td>${d[0]}</td><td>${d[1]}</td><td style="font-size:11px;">${d[2]}</td><td class="hrs">${fmtK(d[3])}</td></tr>`).join("")}</tbody>
     <tfoot><tr style="font-weight:700;"><td></td><td>Total taken</td><td></td><td class="hrs">${fmtK(dedTotal)}</td></tr></tfoot></table>
-    ${kv([["Gross", `K${fmtK(x.gross)}`], x.lines.some(l => l.cash === false) ? ["Less not paid in cash", `− K${fmtK(x.lines.filter(l => l.cash === false).reduce((s, l) => s + l.amount, 0))}`] : null, ["Less deductions", `− K${fmtK(dedTotal)}`], ["Nett", `<b>K${fmtK(x.net)}</b>`]])}`;
+    ${kv([["Gross", `K${fmtK(x.gross)}`], ["Less deductions", `− K${fmtK(dedTotal)}`], ["Nett", `<b>K${fmtK(x.net)}</b>`]])}`;
 
   // 7. This pay's entries and leave
   const entHtml = (r.entries || []).length ? `<table class="pay-bd-t"><thead><tr><th>Type</th><th>Code</th><th>Hours</th><th>Days</th><th>Amount</th><th>Dates</th><th>Note</th></tr></thead><tbody>${r.entries.map(en => { const f = en.fields;
@@ -1491,7 +1491,6 @@ function disbursementsSectionsHtml(r){
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:18px;margin-top:8px;">
         <table><tbody>
           ${tr([["Gross pay"], money(T.gross)])}
-          ${T.nonCash ? tr([["less pay not in cash (e.g. housing benefit)"], money(-T.nonCash)]) : ""}
           ${T.sacrifice ? tr([["less salary sacrifice"], money(-T.sacrifice)]) : ""}
           ${tr([["less tax"], money(-T.tax)])}
           ${tr([["less employee super"], money(-(T.superEmployee + T.superExtra))])}
@@ -1499,6 +1498,7 @@ function disbursementsSectionsHtml(r){
           ${tr([["less deductions kept (loans etc.)"], money(-T.kept)])}
           <tr style="font-weight:700;"><td>Nett pay</td><td class="hrs">${fmtK(T.net)}</td></tr>
           <tr><td class="pay-note">Gross check</td><td class="hrs">${ok(d.check.diff)}</td></tr>
+          ${T.nonCash ? tr([[`<span class="pay-note">Pay not in cash, taxed but not in the gross (e.g. housing benefit)</span>`], money(T.nonCash)]) : ""}
         </tbody></table>
         <table><tbody>
           ${tr([["Nett to banks"], money(T.bank)])}

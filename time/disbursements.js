@@ -63,10 +63,10 @@
     out.kept = Object.keys(kept).sort().map(code => Object.assign(codeInfo(code), { lines: kept[code], total: sum(kept[code], "amount") }));
     out.cashTotal = r2(T.cash); out.taxTotal = r2(T.tax);
     for (const k of Object.keys(T)) T[k] = r2(T[k]);
-    // Gross = nett + tax + employee super + deductions + salary sacrifice + pay not in cash
-    const back = r2(T.net + T.tax + T.superEmployee + T.superExtra + T.external + T.kept + T.sacrifice + T.nonCash);
+    // Gross = nett + tax + employee super + deductions + salary sacrifice. Pay not in cash is taxed but is not in the gross
+    const back = r2(T.net + T.tax + T.superEmployee + T.superExtra + T.external + T.kept + T.sacrifice);
     out.check = { back, diff: r2(back - T.gross), paidOut: r2(T.bank + T.cash), netDiff: r2(T.bank + T.cash - T.net),
-      employerCost: r2(T.gross - T.nonCash + T.superEmployer), outflow: r2(T.bank + T.cash + T.tax + T.superEmployee + T.superExtra + T.superEmployer + T.external) };
+      employerCost: r2(T.gross + T.superEmployer), outflow: r2(T.bank + T.cash + T.tax + T.superEmployee + T.superExtra + T.superEmployer + T.external) };
     return out;
   }
 
