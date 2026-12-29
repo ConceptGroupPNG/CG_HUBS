@@ -1148,14 +1148,18 @@ function renderPayrollEntriesBody(){
       <h3><span>&#10133;</span>One-off allowances and deductions</h3>
       <div class="panel-sub">For this pay only. Regular amounts go on Employee Pay instead. For pay in advance, use SAL with the first and last day it covers, and include the public holidays between them in the hours: the next pay won't pay those again.</div>
       <table style="margin-top:8px;"><thead><tr><th>Employee #</th><th>Name</th><th>Code</th><th>Type</th><th>K</th><th>Note</th><th></th></tr></thead><tbody>${oneOffRows || '<tr><td colspan="7">None.</td></tr>'}</tbody></table>
-      <div class="admin-form" style="margin-top:10px;">
+      <div class="ent-add">
+        <div class="ent-add-h">Add an allowance or deduction</div>
+        <div class="ent-add-row">
         ${epField("Employee", `<select id="entOneEmp">${empOptions}</select>`)}
-        ${epField("Code", `<select id="entOneCode">${codes.map(c => `<option value="${esc(c.code)}">${esc(c.code)} — ${esc(c.type === "Salary" ? "Hours from another pay, earlier or in advance (enter the hours and the days)" : c.description)}</option>`).join("")}</select>`)}
-        ${epField("K", epInput("entOneAmt", "", "number", 'step="0.01" min="0"'), "or hours, for SAL")}
-        ${epField("First day", epInput("entOneDay", "", "date"), "SAL only")}
-        ${epField("Last day", epInput("entOneLast", "", "date"), "SAL only, if more than one day")}
+        ${epField("Code", `<select id="entOneCode">${codes.map(c => `<option value="${esc(c.code)}">${esc(c.code)} — ${esc(c.type === "Salary" ? "Hours from another pay" : c.description)}</option>`).join("")}</select>`)}
+        ${epField("Amount (K)", epInput("entOneAmt", "", "number", 'step="0.01" min="0"'))}
+        ${epField("First day", epInput("entOneDay", "", "date"))}
+        ${epField("Last day", epInput("entOneLast", "", "date"))}
         ${epField("Note", epInput("entOneNote", ""))}
-        <div><button class="admin-submit" id="entOneAdd"${dis}>+ Add</button></div>
+        <button class="admin-submit" id="entOneAdd"${dis}>+ Add</button>
+        </div>
+        <div class="pay-note" id="entOneHint" hidden>Hours from an earlier pay, or paid in advance. Enter the hours and the days they are for. Leave Last day blank if it is only one day.</div>
       </div>
       <div id="entOneMsg" style="font-size:11.5px;margin-top:8px;min-height:14px;"></div>
     </div>
@@ -1163,16 +1167,19 @@ function renderPayrollEntriesBody(){
       <h3><span>&#127796;</span>Leave taken</h3>
       <div class="panel-sub">Paid in this pay. Days are working days (the Employee's Shift work days, leaving out public holidays) and are worked out from the dates; change them for a half day. Leave can run past the end of the period, e.g. leave paid in advance. <b>Maternity leave</b> is ${PayrollSetup.MATERNITY.days} paid working days, Monday to Friday. To pay it fortnightly, enter each pay's days in that pay. To pay it in advance, enter all the days in one pay.</div>
       <table style="margin-top:8px;"><thead><tr><th>Employee #</th><th>Name</th><th>Leave</th><th>From</th><th>To</th><th>Days</th><th>Note</th><th></th></tr></thead><tbody>${leaveRows || '<tr><td colspan="8">None.</td></tr>'}</tbody></table>
-      <div class="admin-form" style="margin-top:10px;">
+      <div class="ent-add">
+        <div class="ent-add-h">Add leave</div>
+        <div class="ent-add-row">
         ${epField("Employee", `<select id="entLvEmp">${empOptions}</select>`)}
         ${epField("Leave", `<select id="entLvCode">${PayrollSetup.LEAVE_TAKEN_CODES.map(c => `<option value="${c}">${c} — ${esc(leaveLabel[c])}</option>`).join("")}</select>`)}
         ${epField("From", epInput("entLvFrom", "", "date"))}
         ${epField("To", epInput("entLvTo", "", "date"))}
         ${epField("Days", epInput("entLvDays", "", "number", 'step="0.5" min="0"'))}
         ${epField("Note", epInput("entLvNote", ""))}
-        <div><button class="admin-submit" id="entLvAdd"${dis}>+ Add leave</button></div>
+        <button class="admin-submit" id="entLvAdd"${dis}>+ Add leave</button>
+        </div>
+        <div id="entLvBal" class="pay-note"></div>
       </div>
-      <div id="entLvBal" class="pay-note" style="margin-top:6px;"></div>
       <div id="entLvMsg" style="font-size:11.5px;margin-top:8px;min-height:14px;"></div>
     </div>`;
   wirePayrollEntries(pg, period, d, holidays);
@@ -1209,6 +1216,24 @@ function wirePayrollEntries(pg, period, d, holidays){
     }catch(err){ reportRowMsg(msg, `Couldn't save — ${err.message}`, true); }
   }));
 
+  // SAL is entered as hours for given days; every other code is an amount in Kina.
+  const oneCode = document.getElementById("entOneCode");
+  const showOneFields = () => {
+    const c = payCodesByCode()[oneCode.value], sal = !!c && c.type === "Salary";
+    document.getElementById("entOneAmt").closest(".filter-field").querySelector("label").textContent = sal ? "Hours" : "Amount (K)";
+    ["entOneDay", "entOneLast"].forEach(id => { document.getElementById(id).closest(".filter-field").hidden = !sal; });
+    document.getElementById("entOneHint").hidden = !sal;
+  };
+  if(oneCode){
+    // An amount typed as Kina must not carry over as hours, or the other way round.
+    let was = oneCode.value;
+    const isSal = v => (payCodesByCode()[v] || {}).type === "Salary";
+    oneCode.addEventListener("change", () => {
+      if(isSal(was) !== isSal(oneCode.value)) document.getElementById("entOneAmt").value = "";
+      was = oneCode.value; showOneFields();
+    });
+    showOneFields();
+  }
   const oneAdd = document.getElementById("entOneAdd");
   if(oneAdd) oneAdd.addEventListener("click", async () => {
     const msg = document.getElementById("entOneMsg");
