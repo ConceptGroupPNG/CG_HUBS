@@ -319,7 +319,7 @@
     }
 
     // This pay's Entries, filed against the CG Time Pay Period ending on PPE End.
-    const leaveCodes = ctx.leaveCodes || ["REC", "SLFP", "LSL", "TOIL", "LWOP"];
+    const leaveCodes = ctx.leaveCodes || ["REC", "SLFP", "LSL", "TOIL", "MATL", "LWOP"];
     for (const r of data.entries || []) {
       if (r.problems.length) { rowProblem("Entries", r, r.problems.join("; ")); continue; }
       if (!known(r.employeeNumber)) { rowProblem("Entries", r, `isn't a ${pg} Employee on CG Time or in the Employees sheet`); continue; }
@@ -329,6 +329,7 @@
       if (r.EntryType === "Leave") {
         if (!leaveCodes.includes(code)) { rowProblem("Entries", r, `${code} isn't a leave code (${leaveCodes.join(", ")})`); continue; }
         if (!(r.Days > 0)) { rowProblem("Entries", r, "leave needs the number of Days"); continue; }
+        if (code === "MATL" && !(r.FromDate && r.ToDate)) { rowProblem("Entries", r, "maternity leave needs its first and last day"); continue; }
       } else if (r.EntryType === "Overtime") {
         if (!["OT", "REST", "PH"].includes(code)) { rowProblem("Entries", r, "overtime code must be OT, REST or PH"); continue; }
         if (!(r.Hours > 0)) { rowProblem("Entries", r, "overtime needs Hours"); continue; }
