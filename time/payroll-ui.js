@@ -1234,12 +1234,12 @@ function wirePayrollEntries(pg, period, d, holidays){
   const lvEmp = document.getElementById("entLvEmp"), lvCode = document.getElementById("entLvCode");
   const lvFrom = document.getElementById("entLvFrom"), lvTo = document.getElementById("entLvTo"), lvDays = document.getElementById("entLvDays");
   const empOf = num => allEmployees.find(e => e.fields.EmployeeNumber === num);
-  const recalc = () => {
+  const daysInDates = emp => PayrollSetup.workingDays(lvFrom.value, lvTo.value, lvCode.value === "MATL" ? PayrollSetup.MATERNITY.workDays : employeeWorkDays(emp),
+    payGroupHolidayDates(pg, lvFrom.value, lvTo.value));
+  // Days typed by hand, such as a half day, are kept until something else changes.
+  const recalc = typed => {
     const emp = empOf(lvEmp.value);
-    if(emp && lvFrom.value && lvTo.value){
-      const hol = payGroupHolidayDates(pg, lvFrom.value, lvTo.value);
-      lvDays.value = PayrollSetup.workingDays(lvFrom.value, lvTo.value, lvCode.value === "MATL" ? PayrollSetup.MATERNITY.workDays : employeeWorkDays(emp), hol);
-    }
+    if(!typed && emp && lvFrom.value && lvTo.value) lvDays.value = daysInDates(emp);
     const code = lvCode.value, bal = document.getElementById("entLvBal");
     if(!emp || code === "LWOP"){ bal.textContent = ""; return; }
     if(code === "MATL"){
@@ -1263,7 +1263,7 @@ function wirePayrollEntries(pg, period, d, holidays){
     const wantIn = code === "TOIL" ? want * employeeHoursPerDay(emp) : want;
     bal.innerHTML = `${esc(code)} balance at ${esc(fmtDateDMY(end))}: <b>${b.balance.toFixed(2)} ${unit}</b>${wantIn > b.balance + 0.001 ? ' <span style="color:var(--status-warning);">&#9888; more than the balance</span>' : ""}`;
   };
-  [lvEmp, lvCode, lvFrom, lvTo, lvDays].forEach(el => el && el.addEventListener("change", recalc));
+  [lvEmp, lvCode, lvFrom, lvTo, lvDays].forEach(el => el && el.addEventListener("change", () => recalc(el === lvDays)));
   recalc();
   const lvAdd = document.getElementById("entLvAdd");
   if(lvAdd) lvAdd.addEventListener("click", async () => {
@@ -1271,7 +1271,10 @@ function wirePayrollEntries(pg, period, d, holidays){
     const days = Number(lvDays.value);
     if(!lvEmp.value || !lvFrom.value || !lvTo.value){ reportRowMsg(msg, "Choose the Employee and the dates.", true); return; }
     if(lvTo.value < lvFrom.value){ reportRowMsg(msg, "The To date is before the From date.", true); return; }
-    if(!(days > 0)){ reportRowMsg(msg, "There are no working days in those dates — check the dates or enter the days.", true); return; }
+    const most = daysInDates(empOf(lvEmp.value));
+    if(!(most > 0)){ reportRowMsg(msg, "There are no working days in those dates. Check the dates.", true); return; }
+    if(!(days > 0)){ reportRowMsg(msg, "Enter the days.", true); return; }
+    if(days > most){ reportRowMsg(msg, `Those dates have only ${most} working day${most === 1 ? "" : "s"}. Correct the dates or the days.`, true); return; }
     if(lvCode.value === "MATL"){
       const m = PayrollSetup.maternityLeave(byEmpNo(d.entries, lvEmp.value), lvFrom.value);
       const same = m.spans.find(s => s.from <= lvTo.value && lvFrom.value <= s.to);
