@@ -1124,7 +1124,7 @@ function renderPayrollEntriesBody(){
   }
 
   // B. One-off allowances and deductions
-  const codes = payCodeObjects().filter(c => c.active && (c.type === "Allowance" || c.type === "Deduction" || c.code === "SAL"));
+  const codes = payCodeObjects().filter(c => c.active && c.code !== PayrollSetup.MATERNITY.code && (c.type === "Allowance" || c.type === "Deduction" || c.code === "SAL"));
   const oneOffs = (d.entries || []).filter(x => String(x.fields.PayPeriodKey) === String(pKey) && (x.fields.EntryType === "Allowance" || x.fields.EntryType === "Deduction"));
   const byCode = payCodesByCode();
   const oneOffRows = oneOffs.map(x => `<tr><td>${esc(x.fields.Title)}</td><td>${esc(empName(x.fields.Title))}</td><td><b>${esc(x.fields.Code)}</b> ${esc((byCode[String(x.fields.Code).toUpperCase()]||{}).description || "")}</td><td>${esc(x.fields.EntryType)}</td><td class="hrs">${x.fields.Amount ? fmtK(x.fields.Amount) : x.fields.Hours ? `${Number(x.fields.Hours).toFixed(2)} h` : "0.00"}</td><td>${esc(x.fields.Note||"")}${x.fields.FromDate && String(x.fields.Code).toUpperCase() === "SAL" ? ` (for ${esc(fmtDateDMY(x.fields.FromDate))}${x.fields.ToDate && String(x.fields.ToDate).slice(0,10) !== String(x.fields.FromDate).slice(0,10) ? " – " + esc(fmtDateDMY(x.fields.ToDate)) : ""})` : ""}</td><td><button class="admin-toggle deactivate ent-del" data-id="${esc(x.id)}"${dis}>Remove</button></td></tr>`).join("");
@@ -1132,7 +1132,7 @@ function renderPayrollEntriesBody(){
 
   // C. Leave taken
   const leaveEnt = (d.entries || []).filter(x => String(x.fields.PayPeriodKey) === String(pKey) && x.fields.EntryType === "Leave");
-  const leaveLabel = { REC: "Recreation leave", SLFP: "Sick leave", LSL: "Long service leave", TOIL: "Time off in lieu", LWOP: "Leave without pay" };
+  const leaveLabel = { REC: "Recreation leave", SLFP: "Sick leave", LSL: "Long service leave", TOIL: "Time off in lieu", MATL: "Maternity leave", LWOP: "Leave without pay" };
   const leaveRows = leaveEnt.map(x => `<tr><td>${esc(x.fields.Title)}</td><td>${esc(empName(x.fields.Title))}</td><td><b>${esc(x.fields.Code)}</b> ${esc(leaveLabel[x.fields.Code]||"")}</td><td>${esc(fmtDateDMY(x.fields.FromDate))}</td><td>${esc(fmtDateDMY(x.fields.ToDate))}</td><td class="hrs">${Number(x.fields.Days||0).toFixed(2)}</td><td>${esc(x.fields.Note||"")}</td><td><button class="admin-toggle deactivate ent-del" data-id="${esc(x.id)}"${dis}>Remove</button></td></tr>`).join("");
 
   body.innerHTML = `
@@ -1161,7 +1161,7 @@ function renderPayrollEntriesBody(){
     </div>
     <div class="panel">
       <h3><span>&#127796;</span>Leave taken</h3>
-      <div class="panel-sub">Paid in this pay. Days are working days (the Employee's Shift work days, leaving out public holidays) and are worked out from the dates; change them for a half day. Leave can run past the end of the period, e.g. leave paid in advance.</div>
+      <div class="panel-sub">Paid in this pay. Days are working days (the Employee's Shift work days, leaving out public holidays) and are worked out from the dates; change them for a half day. Leave can run past the end of the period, e.g. leave paid in advance. <b>Maternity leave</b> is ${PayrollSetup.MATERNITY.days} paid working days, Monday to Friday. To pay it fortnightly, enter each pay's days in that pay. To pay it in advance, enter all the days in one pay.</div>
       <table style="margin-top:8px;"><thead><tr><th>Employee #</th><th>Name</th><th>Leave</th><th>From</th><th>To</th><th>Days</th><th>Note</th><th></th></tr></thead><tbody>${leaveRows || '<tr><td colspan="8">None.</td></tr>'}</tbody></table>
       <div class="admin-form" style="margin-top:10px;">
         ${epField("Employee", `<select id="entLvEmp">${empOptions}</select>`)}
@@ -1238,10 +1238,22 @@ function wirePayrollEntries(pg, period, d, holidays){
     const emp = empOf(lvEmp.value);
     if(emp && lvFrom.value && lvTo.value){
       const hol = payGroupHolidayDates(pg, lvFrom.value, lvTo.value);
-      lvDays.value = PayrollSetup.workingDays(lvFrom.value, lvTo.value, employeeWorkDays(emp), hol);
+      lvDays.value = PayrollSetup.workingDays(lvFrom.value, lvTo.value, lvCode.value === "MATL" ? PayrollSetup.MATERNITY.workDays : employeeWorkDays(emp), hol);
     }
     const code = lvCode.value, bal = document.getElementById("entLvBal");
     if(!emp || code === "LWOP"){ bal.textContent = ""; return; }
+    if(code === "MATL"){
+      const from = lvFrom.value || start, m = PayrollSetup.maternityLeave(byEmpNo(d.entries, emp.fields.EmployeeNumber), from), days = PayrollSetup.MATERNITY.days;
+      const last = lvFrom.value && m.left > 0 ? PayrollSetup.maternityEnd(from, m.left, payGroupHolidayDates(pg, from)) : "";
+      const parts = [`Maternity leave: <b>${m.used} of ${days} days used, ${m.left} left</b>.`];
+      if(last) parts.push(`From ${esc(fmtDateDMY(from))}, the last paid day is ${esc(fmtDateDMY(last))}.`);
+      if(m.oneOffs.length) parts.push(`<span style="color:var(--status-warning);">&#9888; ${m.oneOffs.length} MATL one-off allowance${m.oneOffs.length === 1 ? "" : "s"} near these dates, not counted in the days used. Take those days off what is left.</span>`);
+      if(lvTo.value > end) parts.push(PayrollApproval.paidBy(emp.fields) === "Salary"
+        ? "Paid by salary, so the salary carries on each pay and nothing is paid in advance."
+        : `Days after ${esc(fmtDateDMY(end))} are paid in advance, in this pay.`);
+      bal.innerHTML = parts.join(" ");
+      return;
+    }
     const pay = byEmpNo(d.pay, emp.fields.EmployeeNumber)[0];
     const op = byEmpNo(d.leave, emp.fields.EmployeeNumber).find(x => x.fields.LeaveType === code) || null;
     const b = PayrollSetup.leaveBalance(code, pay, op, byEmpNo(d.entries, emp.fields.EmployeeNumber), end, employeeHoursPerDay(emp));
@@ -1260,6 +1272,12 @@ function wirePayrollEntries(pg, period, d, holidays){
     if(!lvEmp.value || !lvFrom.value || !lvTo.value){ reportRowMsg(msg, "Choose the Employee and the dates.", true); return; }
     if(lvTo.value < lvFrom.value){ reportRowMsg(msg, "The To date is before the From date.", true); return; }
     if(!(days > 0)){ reportRowMsg(msg, "There are no working days in those dates — check the dates or enter the days.", true); return; }
+    if(lvCode.value === "MATL"){
+      const m = PayrollSetup.maternityLeave(byEmpNo(d.entries, lvEmp.value), lvFrom.value);
+      const same = m.spans.find(s => s.from <= lvTo.value && lvFrom.value <= s.to);
+      if(same){ reportRowMsg(msg, `Maternity leave is already entered for ${fmtDateDMY(same.from)} – ${fmtDateDMY(same.to)}.`, true); return; }
+      if(days > m.left){ reportRowMsg(msg, `Only ${m.left} of the ${PayrollSetup.MATERNITY.days} paid days are left. Enter the rest as REC or LWOP.`, true); return; }
+    }
     try{
       await graphCreateItem(L.entries, Object.assign(base(lvEmp.value), { EntryType: "Leave", Code: lvCode.value, Days: days,
         FromDate: lvFrom.value, ToDate: lvTo.value, Note: document.getElementById("entLvNote").value.trim() }));

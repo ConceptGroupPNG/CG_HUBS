@@ -150,24 +150,25 @@
   function entryDates(f, workDays, holidays) {
     const from = day(f.FromDate || f.ToDate || ""), to = day(f.ToDate || f.FromDate || "");
     if (!from) return [];
-    const all = [], wd = new Set(workDays && workDays.length ? workDays : [1, 2, 3, 4, 5]);
+    const all = [], wd = new Set(isMaternity(f) ? MATERNITY.workDays : workDays && workDays.length ? workDays : [1, 2, 3, 4, 5]);
     const ph = new Set(f.EntryType === "Leave" ? holidays || [] : []);
     for (let k = dayNum(from); k <= Math.max(dayNum(from), dayNum(to)); k++) all.push(isoOf(k));
     const work = all.filter(d => wd.has(weekdayOf(d)) && !ph.has(d));
     return work.length ? work : all;
   }
   // What a list of paid entries comes to in one fortnight.
-  // paid: [{ amount, dates }]. Returns { amount, share } or null.
+  // paid: [{ f, amount, dates }]. Returns { amount, share } or null.
   function advanceIn(paid, start, end, workDays) {
-    let amount = 0;
+    let amount = 0, week = workDays;
     const days = new Set();
     for (const p of paid) {
       const inside = p.dates.filter(d => d >= start && d <= end);
       if (!inside.length) continue;
       amount += r2(p.amount * inside.length / p.dates.length);
       inside.forEach(d => days.add(d));
+      if (isMaternity(p.f)) week = MATERNITY.workDays;
     }
-    const full = workingDays(start, end, workDays, []);
+    const full = workingDays(start, end, week, []);
     return amount ? { amount: r2(amount), share: full ? Math.min(1, days.size / full) : 1, start, end } : null;
   }
 
@@ -214,7 +215,39 @@
     LSL:  { label: "Long service leave", perYear: 9, unit: "days" },
     TOIL: { label: "Time off in lieu",  perYear: 0,  unit: "hours" },
   };
-  const LEAVE_TAKEN_CODES = ["REC", "SLFP", "LSL", "TOIL", "LWOP"];
+  const LEAVE_TAKEN_CODES = ["REC", "SLFP", "LSL", "TOIL", "MATL", "LWOP"];
+
+  // Maternity leave (MATL): 30 paid working days for each birth, Monday to
+  // Friday whatever the Shift. It doesn't build up, so it has no balance on
+  // CG_Pay_<PG>_Leave: what is used is counted from the Entries. Entries more
+  // than `gapDays` apart are for different births.
+  const MATERNITY = { code: "MATL", days: 30, workDays: [1, 2, 3, 4, 5], gapDays: 90 };
+  const isMaternity = f => f.EntryType === "Leave" && up(f.Code) === MATERNITY.code;
+  // The maternity leave that `date` belongs to, from all this Employee's Entries.
+  // Returns { used, left, spans: [{ from, to }], oneOffs }. oneOffs: MATL typed as a
+  // one-off allowance near that date, which has no days and so isn't in `used`.
+  function maternityLeave(entries, date) {
+    const all = (entries || []).map(en => en.fields || en), near = (from, to) => dayNum(day(date)) - dayNum(to) <= MATERNITY.gapDays && dayNum(from) - dayNum(day(date)) <= MATERNITY.gapDays;
+    const span = f => ({ from: day(f.FromDate || f.ToDate || ""), to: day(f.ToDate || f.FromDate || "") });
+    const births = [];
+    all.filter(isMaternity).map(f => Object.assign(span(f), { days: num(f.Days) })).filter(s => s.from)
+      .sort((a, b) => a.from < b.from ? -1 : a.from > b.from ? 1 : 0).forEach(s => {
+        const b = births[births.length - 1];
+        if (b && dayNum(s.from) - dayNum(b.to) <= MATERNITY.gapDays) { b.spans.push(s); if (s.to > b.to) b.to = s.to; }
+        else births.push({ from: s.from, to: s.to, spans: [s] });
+      });
+    const spans = births.filter(b => near(b.from, b.to)).flatMap(b => b.spans);
+    const used = r2(spans.reduce((n, s) => n + s.days, 0));
+    const oneOffs = all.filter(f => f.EntryType === "Allowance" && up(f.Code) === MATERNITY.code && span(f).from && near(span(f).from, span(f).to));
+    return { used, left: Math.max(0, r2(MATERNITY.days - used)), spans, oneOffs };
+  }
+  // The date the last of `days` working days falls on, counting from `from`.
+  function maternityEnd(from, days, holidays) {
+    const ph = new Set(holidays || []);
+    let k = dayNum(day(from)), left = Math.ceil(num(days));
+    if (!(left > 0)) return "";
+    for (;; k++) { const d = isoOf(k); if (MATERNITY.workDays.includes(weekdayOf(d)) && !ph.has(d) && --left === 0) return d; }
+  }
   // Balance of one leave type as at a date.
   //   pay      CG_Pay_<PG>_Employees fields (StartDate, EmploymentStatus)
   //   opening  CG_Pay_<PG>_Leave item for this type, or null
@@ -369,6 +402,18 @@
     const was = advanceIn(before, pStart, pEnd, ctx.workDays), advancePaid = was ? [was] : [];
     const salDates = new Set(before.filter(p => isSal(p.f)).flatMap(p => p.dates));
 
+    // Maternity leave: 30 paid days a birth, and it needs its dates to be counted.
+    const upToNow = (ctx.earlierEntries || []).concat(ctx.entries || []);
+    const maternity = (ctx.entries || []).map(en => en.fields || en).filter(isMaternity), tooMany = [];
+    if (maternity.some(f => !day(f.FromDate || "") || !day(f.ToDate || ""))) problems.push("Maternity leave needs its first and last day. Add it again on Entries with both.");
+    else if (maternity.length) {
+      const m = maternityLeave(upToNow, maternity.reduce((d, f) => day(f.ToDate) > d ? day(f.ToDate) : d, ""));
+      if (m.used > MATERNITY.days) tooMany.push(`Maternity leave comes to ${m.used} days with this pay. It is ${MATERNITY.days} paid days`);
+      else notes.push(`Maternity leave: ${m.used} of ${MATERNITY.days} paid days used up to this pay.`);
+      if (m.oneOffs.length) tooMany.push(`${m.oneOffs.length} MATL one-off allowance${m.oneOffs.length === 1 ? " isn't" : "s aren't"} counted in the maternity leave days. Check the same days aren't paid twice`);
+    }
+    const onMaternity = d => upToNow.some(en => { const f = en.fields || en; return isMaternity(f) && day(f.FromDate || "") <= d && d <= day(f.ToDate || ""); });
+
     const holidays = ctx.holidays || [];
     const h = salaried ? { hours: {}, pending: { OT: 0, REST: 0, PH: 0 }, unpaid: 0, toilBanked: 0, phDaysWorked: 0, warnings: [], rules: ctx.rules }
       : hoursFor(days, ctx.overtimePolicy, ctx.engine, ctx.rules, { restDay: num(pf.RestDay === "Saturday" ? 6 : 0), holidays, approved });
@@ -382,7 +427,7 @@
     if (!salaried) {
       const worked = new Set((days || []).filter(d => num(d.hours) > 0).map(d => day(d.date)));
       const wd = new Set(ctx.workDays && ctx.workDays.length ? ctx.workDays : [1, 2, 3, 4, 5]);
-      const due = holidays.filter(d => d >= day(ctx.periodStart) && d <= day(ctx.periodEnd) && wd.has(weekdayOf(d))), off = due.filter(d => !worked.has(d)).length;
+      const due = holidays.filter(d => d >= day(ctx.periodStart) && d <= day(ctx.periodEnd) && (onMaternity(d) ? MATERNITY.workDays.includes(weekdayOf(d)) : wd.has(weekdayOf(d)))), off = due.filter(d => !worked.has(d)).length;
       phNotWorked += off; phWorked = due.length - off;
       phInAdvance = e.status === "casual" ? 0 : due.filter(d => salDates.has(d)).length;
       if (phInAdvance) notes.push(`${phInAdvance} public holiday${phInAdvance === 1 ? " was" : "s were"} paid in advance in an earlier pay, so not paid again.`);
@@ -395,7 +440,7 @@
     for (const lv of leave) {
       if (lv.code === "LWOP") { if (salaried) unpaidDays += lv.days; continue; }
       if (salaried || !(lv.days > 0)) continue;
-      const label = { REC: "Recreation leave", SLFP: "Sick leave full pay", LSL: "Long service leave", TOIL: "Time off in lieu" }[lv.code];
+      const label = { REC: "Recreation leave", SLFP: "Sick leave full pay", LSL: "Long service leave", TOIL: "Time off in lieu", MATL: "Maternity leave" }[lv.code];
       e.allowances.push({ code: lv.code, label: `${label} ${lv.days} d x ${hpd} h`, amount: r2(lv.days * hpd * e.hourlyRate), taxable: true, cash: true, superable: true });
     }
 
@@ -403,6 +448,7 @@
     const period = Object.assign({ advance, advancePaid }, salaried ? { unpaidDays }
       : { hours: h.hours, publicHolidaysNotWorked: phNotWorked, publicHolidaysWorked: phWorked, publicHolidaysInAdvance: phInAdvance });
     const result = ctx.engine.payslip(e, period, h.rules || ctx.rules);
+    result.warnings.push(...tooMany);
     const again = salaried ? 0 : (days || []).filter(d => num(d.hours) > 0 && before.some(p => p.dates.includes(day(d.date)))).length;
     if (again) result.warnings.push(`${again} day${again === 1 ? "" : "s"} worked in this pay ${again === 1 ? "was" : "were"} already paid in advance. Check they aren't paid twice`);
     if (!salaried && num(pf.RestDay === "Saturday" ? 6 : 0) === 6)
@@ -453,7 +499,7 @@
   const api = {
     rulesFor, CODES_LIST, listsFor, isPayList, CODE_TYPES, DEDUCTION_KINDS, DEFAULT_CODES, codeFromItem,
     LOAN_STATUS, loanRepayment, loanBalance, itemApplies, hoursFor, calculate, totals, disbursements,
-    workingDays, OT_CODES, LEAVE_TYPES, LEAVE_TAKEN_CODES, leaveBalance,
+    workingDays, OT_CODES, LEAVE_TYPES, LEAVE_TAKEN_CODES, leaveBalance, MATERNITY, maternityLeave, maternityEnd,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else global.PayrollSetup = api;
