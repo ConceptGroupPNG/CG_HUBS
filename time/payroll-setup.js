@@ -143,6 +143,34 @@
     return n;
   }
 
+  // ---------- pay in advance ----------------------------------------
+  // The days an entry is for: its work days, or every day if none is one.
+  // Leave leaves out public holidays, as its Days do. For SAL they count,
+  // because its Hours include them.
+  function entryDates(f, workDays, holidays) {
+    const from = day(f.FromDate || f.ToDate || ""), to = day(f.ToDate || f.FromDate || "");
+    if (!from) return [];
+    const all = [], wd = new Set(workDays && workDays.length ? workDays : [1, 2, 3, 4, 5]);
+    const ph = new Set(f.EntryType === "Leave" ? holidays || [] : []);
+    for (let k = dayNum(from); k <= Math.max(dayNum(from), dayNum(to)); k++) all.push(isoOf(k));
+    const work = all.filter(d => wd.has(weekdayOf(d)) && !ph.has(d));
+    return work.length ? work : all;
+  }
+  // What a list of paid entries comes to in one fortnight.
+  // paid: [{ amount, dates }]. Returns { amount, share } or null.
+  function advanceIn(paid, start, end, workDays) {
+    let amount = 0;
+    const days = new Set();
+    for (const p of paid) {
+      const inside = p.dates.filter(d => d >= start && d <= end);
+      if (!inside.length) continue;
+      amount += r2(p.amount * inside.length / p.dates.length);
+      inside.forEach(d => days.add(d));
+    }
+    const full = workingDays(start, end, workDays, []);
+    return amount ? { amount: r2(amount), share: full ? Math.min(1, days.size / full) : 1, start, end } : null;
+  }
+
   // ---------- overtime ----------------------------------------------
   // Overtime (CG_PayGroups.Overtime):
   //   "Not paid"      - every hour at the ordinary rate (Driftwood)
@@ -230,7 +258,10 @@
   //   days       [{ date, hours }] hours to pay from the Hours tab
   //   ctx        { periodStart, periodEnd, overtimePolicy, paidBy, engine, rules,
   //                entries (this Employee's Entries for this period),
-  //                holidays [YYYY-MM-DD], workDays [0-6], hoursPerDay }
+  //                holidays [YYYY-MM-DD], workDays [0-6], hoursPerDay,
+  //                earlierEntries (this Employee's Entries in earlier pays),
+  //                allHolidays (holidays outside this period too),
+  //                rulesForFortnight(start, end): rules for a later fortnight }
   function calculate(emp, pay, items, loans, codes, days, ctx) {
     const pf = (pay && pay.fields) || null;
     const problems = [], notes = [];
@@ -283,16 +314,25 @@
 
     // This pay's Entries: one-offs, overtime approved, leave taken.
     const approved = { OT: 0, REST: 0, PH: 0, phTreatment: "Pay" };
-    const leave = [];
+    const leave = [], paid = [];
+    const pStart = day(ctx.periodStart), pEnd = day(ctx.periodEnd), hpd = num(ctx.hoursPerDay) || 8;
+    const allHolidays = ctx.allHolidays || ctx.holidays || [];
+    const salAmount = f => num(f.Amount) ? r2(num(f.Amount)) : r2(num(f.Hours) * e.hourlyRate);
+    const leaveAmount = f => salaried || up(f.Code) === "LWOP" ? 0 : r2(num(f.Days) * hpd * e.hourlyRate);
+    const isSal = f => f.EntryType === "Allowance" && (byCode[up(f.Code)] || {}).type === "Salary" && byCode[up(f.Code)].active;
+    const isLeave = f => f.EntryType === "Leave" && LEAVE_TAKEN_CODES.includes(up(f.Code));
+    const paidEntry = f => ({ f, amount: isSal(f) ? salAmount(f) : isLeave(f) ? leaveAmount(f) : 0, dates: entryDates(f, ctx.workDays, allHolidays) });
     for (const en of ctx.entries || []) {
       const f = en.fields || en;
       const ec = byCode[up(f.Code)];
       if (f.EntryType === "Allowance" && ec && ec.type === "Salary" && ec.active) {
         // Hours worked in an earlier pay, paid now (aPay's "retrospective
         // adjustment"): Hours x this pay's rate, or the Amount if one is given.
-        const amount = num(f.Amount) ? r2(num(f.Amount)) : r2(num(f.Hours) * e.hourlyRate);
+        // Dated after this pay, it is pay in advance.
+        const amount = salAmount(f), last = day(f.ToDate || f.FromDate || ""), first = day(f.FromDate || f.ToDate || "");
+        const what = first > pEnd ? "paid in advance" : last > pEnd ? "partly paid in advance" : "from an earlier pay";
         const when = f.FromDate ? ` (${day(f.FromDate)}${f.ToDate && day(f.ToDate) !== day(f.FromDate) ? " to " + day(f.ToDate) : ""})` : "";
-        if (amount) e.allowances.push({ code: ec.code, label: `${ec.description}: ${num(f.Hours) ? num(f.Hours) + " h " : ""}from an earlier pay${when}`,
+        if (amount) e.allowances.push({ code: ec.code, label: `${ec.description}: ${num(f.Hours) ? num(f.Hours) + " h " : ""}${what}${when}`,
           amount, taxable: true, cash: true, superable: true });
       }
       else if (f.EntryType === "Allowance" || f.EntryType === "Deduction") addByCode(f.Code, r2(num(f.Amount)), true);
@@ -301,6 +341,33 @@
         if (up(f.Code) === "PH" && f.Treatment === "TOIL") approved.phTreatment = "TOIL";
       } else if (f.EntryType === "Leave" && LEAVE_TAKEN_CODES.includes(up(f.Code))) leave.push({ code: up(f.Code), days: num(f.Days) });
     }
+
+    // Pay in advance: the part of SAL and leave entries dated after this pay,
+    // fortnight by fortnight.
+    const hourly = e.hourlyRate || (salaried ? e.annualSalary / ctx.rules.salaryHoursPerYear : 0);
+    for (const en of ctx.entries || []) {
+      const p = paidEntry(en.fields || en);
+      if (!p.amount || !p.dates.length || p.dates[p.dates.length - 1] <= pEnd) continue;
+      if (hourly > 0 && p.amount / hourly > p.dates.length * ctx.rules.hours.maxPerDay + 0.01) {
+        const n = p.dates.length;
+        problems.push(`${up(p.f.Code)} paid in advance is K${p.amount.toFixed(2)} for ${n} work day${n === 1 ? "" : "s"} (${day(p.f.FromDate)}${n > 1 ? " to " + day(p.f.ToDate) : ""}). Enter the first and last day it covers, so the tax is right.`);
+        continue;
+      }
+      paid.push(p);
+    }
+    const advance = [], len = ctx.rules.periodDays || 14;
+    const lastPaid = paid.reduce((m, p) => p.dates[p.dates.length - 1] > m ? p.dates[p.dates.length - 1] : m, pEnd);
+    for (let k = dayNum(pEnd) + 1; k <= dayNum(lastPaid); k += len) {
+      const part = advanceIn(paid, isoOf(k), isoOf(k + len - 1), ctx.workDays);
+      if (!part) continue;
+      part.rules = ctx.rulesForFortnight ? ctx.rulesForFortnight(part.start, part.end) : ctx.rules;
+      if (part.rules) advance.push(part);
+      else problems.push(`There are no tax rules yet for the fortnight from ${part.start}, which is paid in advance here.`);
+    }
+    // What earlier pays paid in advance for this fortnight.
+    const before = (ctx.earlierEntries || []).map(en => paidEntry(en.fields || en)).filter(p => p.amount);
+    const was = advanceIn(before, pStart, pEnd, ctx.workDays), advancePaid = was ? [was] : [];
+    const salDates = new Set(before.filter(p => isSal(p.f)).flatMap(p => p.dates));
 
     const holidays = ctx.holidays || [];
     const h = salaried ? { hours: {}, pending: { OT: 0, REST: 0, PH: 0 }, unpaid: 0, toilBanked: 0, phDaysWorked: 0, warnings: [], rules: ctx.rules }
@@ -311,19 +378,20 @@
     // Public holidays on a work day that weren't worked: usual pay
     // (permanent / part-time hourly staff; salaried pay already covers them).
     // Each one that was worked gives it too, on top of the hours worked (phWorked).
-    let phNotWorked = h.phDaysWorked, phWorked = 0;
+    let phNotWorked = h.phDaysWorked, phWorked = 0, phInAdvance = 0;
     if (!salaried) {
       const worked = new Set((days || []).filter(d => num(d.hours) > 0).map(d => day(d.date)));
       const wd = new Set(ctx.workDays && ctx.workDays.length ? ctx.workDays : [1, 2, 3, 4, 5]);
       const due = holidays.filter(d => d >= day(ctx.periodStart) && d <= day(ctx.periodEnd) && wd.has(weekdayOf(d))), off = due.filter(d => !worked.has(d)).length;
       phNotWorked += off; phWorked = due.length - off;
+      phInAdvance = e.status === "casual" ? 0 : due.filter(d => salDates.has(d)).length;
+      if (phInAdvance) notes.push(`${phInAdvance} public holiday${phInAdvance === 1 ? " was" : "s were"} paid in advance in an earlier pay, so not paid again.`);
     }
 
     // Leave taken this pay. Salaried: salary continues (LWOP takes days off).
     // Hourly: each day paid at the usual day's hours x rate (REC at base -
     // regular allowances keep being paid every pay anyway); LWOP unpaid.
     let unpaidDays = 0;
-    const hpd = num(ctx.hoursPerDay) || 8;
     for (const lv of leave) {
       if (lv.code === "LWOP") { if (salaried) unpaidDays += lv.days; continue; }
       if (salaried || !(lv.days > 0)) continue;
@@ -332,8 +400,11 @@
     }
 
     if (problems.length) return { problems, notes, result: null, loanLines, leave, overtime: h };
-    const period = salaried ? { unpaidDays } : { hours: h.hours, publicHolidaysNotWorked: phNotWorked, publicHolidaysWorked: phWorked };
+    const period = Object.assign({ advance, advancePaid }, salaried ? { unpaidDays }
+      : { hours: h.hours, publicHolidaysNotWorked: phNotWorked, publicHolidaysWorked: phWorked, publicHolidaysInAdvance: phInAdvance });
     const result = ctx.engine.payslip(e, period, h.rules || ctx.rules);
+    const again = salaried ? 0 : (days || []).filter(d => num(d.hours) > 0 && before.some(p => p.dates.includes(day(d.date)))).length;
+    if (again) result.warnings.push(`${again} day${again === 1 ? "" : "s"} worked in this pay ${again === 1 ? "was" : "were"} already paid in advance. Check they aren't paid twice`);
     if (!salaried && num(pf.RestDay === "Saturday" ? 6 : 0) === 6)
       result.lines.forEach(l => { if (l.code === "SUN") l.label = l.label.replace("Sunday", "Rest day (Saturday)"); });
     return { problems, notes: notes.concat(h.warnings || []), result, loanLines, leave, overtime: h };

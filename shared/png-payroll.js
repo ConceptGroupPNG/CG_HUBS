@@ -12,6 +12,7 @@
      splitHours(days, rules)              timesheet days -> ordinary / overtime / sunday / holiday hours
      payslip(employee, period, rules)     one fortnight's pay: gross, tax, super, deductions, net
      periodTax(taxablePay, opts, rules)   salary or wages tax for one fortnight
+     advanceTax(parts, opts, rules)       tax on pay in advance, in the fortnights it is for
      leavePayout(input, rules)            annual / long service leave paid as a lump sum, with tax
    Money is rounded to the toea (2 decimals) at each line.
    ===================================================================== */
@@ -100,6 +101,18 @@
     return { tax: r2(a.tax / P), gross: r2(a.gross / P), rebate: r2(a.rebate / P), annual: a };
   }
 
+  // Tax on pay in advance. IRC, Salary and Wages Tax, "Payments in advance": tax it
+  // as if it had been paid at the normal time. Each fortnight it covers is taxed by
+  // itself; part of a fortnight takes that share of a full fortnight's tax.
+  // parts: [{ amount, share (of the fortnight's work days, 0-1; default 1), rules (default: rules) }]
+  function advanceTax(parts, opts, rules) {
+    const out = (parts || []).map(p => {
+      const share = p.share > 0 && p.share < 1 ? p.share : 1;
+      return Object.assign({}, p, { share, tax: r2(periodTax(p.amount / share, opts, p.rules || rules).tax * share) });
+    });
+    return { parts: out, amount: r2(sum(out, p => p.amount)), tax: r2(sum(out, p => p.tax)) };
+  }
+
   /* ---------- hours ---------- */
 
   // days: [{ date: "YYYY-MM-DD", hours, publicHoliday? }] for one person, one period
@@ -137,11 +150,14 @@
   //   deductions: [{ code, amount, kind: "internal"|"external"|"advance" }]
   // }
   // period: { hours: { ordinary, overtime, sunday, publicHoliday }, publicHolidaysNotWorked, unpaidDays, otherTaxable: [{code,amount}],
-  //           publicHolidaysWorked: how many holidays the publicHoliday hours were worked on. Each also gives the usual day's pay. Left out, it is one }
+  //           publicHolidaysWorked: how many holidays the publicHoliday hours were worked on. Each also gives the usual day's pay. Left out, it is one,
+  //           publicHolidaysInAdvance: how many of those usual days an earlier pay has already paid,
+  //           advance: [{ amount, share, rules }],      // part of the pay above that is for later fortnights, see advanceTax
+  //           advancePaid: [{ amount, share, rules }] } // what earlier pays paid in advance for this fortnight
   function payslip(employee, period, rules) {
     const e = Object.assign({ payType: "salary", status: "permanent", resident: true, declaration: true, dependants: 0,
       superMember: true, superExtraPct: 0, superExtraFixed: 0, allowances: [], sacrifices: [], deductions: [] }, employee);
-    const p = Object.assign({ hours: {}, publicHolidaysNotWorked: 0, unpaidDays: 0, otherTaxable: [] }, period);
+    const p = Object.assign({ hours: {}, publicHolidaysNotWorked: 0, unpaidDays: 0, otherTaxable: [], publicHolidaysInAdvance: 0, advance: [], advancePaid: [] }, period);
     const h = rules.hours, hrs = Object.assign({ ordinary: 0, overtime: 0, sunday: 0, publicHoliday: 0 }, p.hours);
     const warnings = [], lines = [];
     const add = (code, label, qty, rate, amount, flags) => lines.push(Object.assign({ code, label, qty, rate, amount: r2(amount) }, flags));
@@ -157,8 +173,8 @@
       rate = e.hourlyRate;
       add("ORD", "Ordinary hours", hrs.ordinary, rate, hrs.ordinary * rate, { taxable: true, cash: true, superable: true });
       const worked = hrs.publicHoliday > 0 ? Math.max(1, p.publicHolidaysWorked || 1) : 0;
-      if (e.status !== "casual" && p.publicHolidaysNotWorked + worked > 0) {
-        const days = p.publicHolidaysNotWorked + worked;
+      const days = Math.max(0, p.publicHolidaysNotWorked + worked - p.publicHolidaysInAdvance);
+      if (e.status !== "casual" && days > 0) {
         add("PHPAID", "Public holiday (usual pay)", days * h.publicHolidayPaidHours, rate, days * h.publicHolidayPaidHours * rate, { taxable: true, cash: true, superable: true });
       }
       if (rate < rules.minimumWageHourly) warnings.push(`Hourly rate K${rate} is below the minimum wage K${rules.minimumWageHourly}`);
@@ -173,7 +189,12 @@
     const sacrifice = r2(sum(e.sacrifices, s => +s.amount || 0));
     const taxable = r2(sum(lines.filter(l => l.taxable), l => l.amount) - sacrifice);
     const superBase = r2(sum(lines.filter(l => l.superable), l => l.amount));
-    const tx = periodTax(taxable, e, rules);
+    // Pay in advance is taxed in the fortnights it is for. This fortnight counts what
+    // was already paid for it, less the tax already taken on that (never a refund).
+    const advance = advanceTax(p.advance, e, rules), paid = advanceTax(p.advancePaid, e, rules);
+    const taxableNow = r2(taxable - advance.amount + paid.amount);
+    const tx = periodTax(taxableNow, e, rules);
+    const tax = r2(Math.max(0, tx.tax - paid.tax) + advance.tax);
 
     const sup = rules.super, inSuper = e.superMember !== false;
     const superEmployee = inSuper ? r2(superBase * sup.employeePct / 100) : 0;
@@ -182,7 +203,7 @@
 
     const ded = e.deductions.map(d => ({ code: d.code, kind: d.kind || "external", amount: r2(+d.amount || 0) }));
     const otherDed = r2(sum(ded, d => d.amount));
-    const net = r2(gross - sacrifice - tx.tax - superEmployee - superExtra - otherDed);
+    const net = r2(gross - sacrifice - tax - superEmployee - superExtra - otherDed);
 
     const voluntary = r2(otherDed + superExtra + sacrifice);
     if (voluntary > gross * rules.deductions.maxPctOfWages / 100)
@@ -192,7 +213,7 @@
       warnings.push(`Advance recovery K${adv} is over ${rules.deductions.advanceMaxPctOfNet}% of net wages`);
     if (net < 0) warnings.push("Net pay is below zero");
 
-    return { lines, gross, sacrifice, taxable, superBase, tax: tx.tax, taxGross: tx.gross, rebate: tx.rebate,
+    return { lines, gross, sacrifice, taxable, superBase, tax, taxableNow, advance, advancePaid: paid, taxGross: tx.gross, rebate: tx.rebate,
       superEmployee, superExtra, superEmployer, deductions: ded, otherDeductions: otherDed, net, hourlyRate: r2(rate), warnings };
   }
 
@@ -231,6 +252,6 @@
     return employerHeadcount >= rules.super.mandatoryFromEmployees && monthsOfService >= rules.super.eligibleAfterMonths;
   }
 
-  const api = { scaleTax, dependantRebate, annualTax, periodTax, taxWorkings, splitHours, payslip, leavePayout, superRequired, weekday, r2 };
+  const api = { scaleTax, dependantRebate, annualTax, periodTax, advanceTax, taxWorkings, splitHours, payslip, leavePayout, superRequired, weekday, r2 };
   if (typeof module !== "undefined") module.exports = api; else root.PNGPayroll = api;
 })(typeof window !== "undefined" ? window : globalThis);
