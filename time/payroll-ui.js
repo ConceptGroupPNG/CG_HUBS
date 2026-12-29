@@ -711,6 +711,16 @@ function payrollResultsFor(period, pg){
   const ctxBase = { periodStart: (period.fields.PPEStart||"").slice(0,10), periodEnd: (period.fields.PPEEnd||"").slice(0,10),
     overtimePolicy: payGroupOvertime(pg), engine: PAY_ENGINE, rules };
   ctxBase.holidays = payGroupHolidayDates(pg, ctxBase.periodStart, ctxBase.periodEnd);
+  // For pay in advance: all the holidays, earlier pays' Entries, and each later
+  // fortnight's rules (its Pay Period's pay date, or 14 days on from the last).
+  ctxBase.allHolidays = payGroupHolidayDates(pg);
+  ctxBase.rulesForFortnight = start => {
+    const p = allPayPeriods.find(x => String(x.fields.PPEStart||"").slice(0,10) <= start && start <= String(x.fields.PPEEnd||"").slice(0,10));
+    if(p) return payRulesFor(p);
+    const days = (Date.parse(start) - Date.parse(ctxBase.periodStart)) / 86400000;
+    return PayrollSetup.rulesFor(PAY_RULE_SETS, new Date(Date.parse(payDateOf(period)) + days * 86400000).toISOString().slice(0,10));
+  };
+  const earlierKeys = new Set(allPayPeriods.filter(p => String(p.fields.PPEEnd||"").slice(0,10) < ctxBase.periodStart).map(p => String(periodKey(p))));
   const codes = payCodesByCode();
   const rows = employeesInPayGroup(pg).map(emp => {
     const num = emp.fields.EmployeeNumber;
@@ -718,7 +728,7 @@ function payrollResultsFor(period, pg){
     const paidBy = PayrollApproval.paidBy(emp.fields);
     const pay = byEmpNo(d.pay, num)[0] || null;
     const r = PayrollSetup.calculate(emp, pay, byEmpNo(d.items, num), byEmpNo(d.loans, num), codes, t.days, Object.assign({ paidBy,
-      entries: entriesFor(d, num, periodKey(period)), workDays: employeeWorkDays(emp), hoursPerDay: employeeHoursPerDay(emp) }, ctxBase));
+      entries: entriesFor(d, num, periodKey(period)), earlierEntries: byEmpNo(d.entries, num).filter(x => earlierKeys.has(String(x.fields.PayPeriodKey))), workDays: employeeWorkDays(emp), hoursPerDay: employeeHoursPerDay(emp) }, ctxBase));
     if(!found){ r.result = null; r.problems = [`There are no tax rules for ${payDateOf(period).slice(0,4) || "this pay date"} yet.`]; }
     const flags = [];
     if(r.result){
@@ -928,18 +938,26 @@ function resultBreakdownHtml(r, cmpRow){
     ${x.lines.some(l => l.cash === false) ? `<div class="pay-note">Not paid in cash (e.g. a housing benefit) is taxed but not added to the nett.</div>` : ""}`;
 
   // 4. Tax workings
-  const w = PAY_ENGINE.taxWorkings(x.taxable, { resident: pf.Resident !== false, declaration: pf.DeclarationLodged !== false, dependants: Math.max(0, Math.min(3, Math.round(nz(pf.Dependants)))) }, rules);
+  const w = PAY_ENGINE.taxWorkings(x.taxableNow, { resident: pf.Resident !== false, declaration: pf.DeclarationLodged !== false, dependants: Math.max(0, Math.min(3, Math.round(nz(pf.Dependants)))) }, rules);
   const pct = v => (v * 100).toFixed(v * 100 % 1 ? 1 : 0) + "%";
-  const taxRows = [
-    ["Taxable pay this fortnight", `K${fmtK(x.taxable)}${x.sacrifice ? ` <span class="pay-note">(gross K${fmtK(x.gross)} less K${fmtK(x.sacrifice)} salary sacrifice)</span>` : ""}`],
+  const adv = x.advance, was = x.advancePaid;
+  const taxRows = (adv.amount || was.amount ? [
+    ["Taxable pay in this pay", `K${fmtK(x.taxable)}`],
+    adv.amount ? ["Less pay in advance, taxed below", `− K${fmtK(adv.amount)}`] : null,
+    was.amount ? ["Plus what was already paid in advance for this fortnight", `K${fmtK(was.amount)}`] : null,
+  ] : []).concat([
+    ["Taxable pay this fortnight", `K${fmtK(x.taxableNow)}${x.sacrifice ? ` <span class="pay-note">(gross K${fmtK(x.gross)} less K${fmtK(x.sacrifice)} salary sacrifice)</span>` : ""}`],
     w.perPeriod ? null : ["× " + w.periods + " = yearly taxable pay", `K${fmtK(w.annualTaxable)}`],
     w.perPeriod ? null : [`Less the K${fmtK(rules.tax.annualDeduction)} yearly deduction`, w.deduction ? `K${fmtK(w.income)}` : `K${fmtK(w.income)} <span class="pay-note">(no deduction: ${esc(w.scale)})</span>`],
-  ].concat(w.bands.map(b => [`&nbsp;&nbsp;${pct(b.rate)} on K${fmtK(b.from)} – ${b.to == null ? "and over" : "K" + fmtK(b.to)}`, `K${fmtK(b.amount)} × ${pct(b.rate)} = K${fmtK(b.tax)}`]))
+  ]).concat(w.bands.map(b => [`&nbsp;&nbsp;${pct(b.rate)} on K${fmtK(b.from)} – ${b.to == null ? "and over" : "K" + fmtK(b.to)}`, `K${fmtK(b.amount)} × ${pct(b.rate)} = K${fmtK(b.tax)}`]))
     .concat(w.perPeriod ? [] : [["Yearly tax before rebate", `K${fmtK(w.grossTax)}`]])
     .concat(w.perPeriod && w.rebateRule ? [[`Dependant credit (${w.rebateRule.dependants}${w.rebateRule.dependants >= 3 ? "+" : ""}: ${pct(w.rebateRule.pct)} of the yearly tax of K${fmtK(w.grossTax)}, max K${fmtK(w.rebateRule.max)}, ÷ ${w.periods})`, `− K${fmtK(w.rebate / w.periods)}`]] : [])
     .concat(!w.perPeriod && w.rebateRule ? [[`Dependant rebate (${w.rebateRule.dependants}${w.rebateRule.dependants >= 3 ? "+" : ""}: ${pct(w.rebateRule.pct)}, min K${fmtK(w.rebateRule.min)}, max K${fmtK(w.rebateRule.max)})`, `− K${fmtK(w.rebate)}`]] : [])
     .concat(w.perPeriod ? [] : [["Yearly tax", `K${fmtK(w.annualTax)}`]])
-    .concat([[w.perPeriod ? "Tax this fortnight" : `÷ ${w.periods} = tax this fortnight`, `<b>K${fmtK(w.periodTax)}</b>${Math.abs(w.periodTax - x.tax) > 0.005 ? ` <span class="pay-note warn">(charged K${fmtK(x.tax)})</span>` : ""}`]]);
+    .concat([[w.perPeriod ? "Tax this fortnight" : `÷ ${w.periods} = tax this fortnight`, `<b>K${fmtK(w.periodTax)}</b>${Math.abs(Math.max(0, w.periodTax - was.tax) + adv.tax - x.tax) > 0.005 ? ` <span class="pay-note warn">(charged K${fmtK(x.tax)})</span>` : ""}`]])
+    .concat(was.amount ? [["Less the tax taken when it was paid in advance", `− K${fmtK(was.tax)}`]] : [])
+    .concat(adv.parts.map(p => [`Paid in advance for ${esc(fmtDateDMY(p.start))} – ${esc(fmtDateDMY(p.end))}`, `K${fmtK(p.amount)}${p.share < 1 ? ` (${pct(p.share)} of the fortnight)` : ""}: tax K${fmtK(p.tax)}`]))
+    .concat(adv.amount || was.amount ? [["Tax in this pay", `<b>K${fmtK(x.tax)}</b>`]] : []);
   const taxHtml = kv(taxRows);
 
   // 5. Super
@@ -1109,7 +1127,7 @@ function renderPayrollEntriesBody(){
   const codes = payCodeObjects().filter(c => c.active && (c.type === "Allowance" || c.type === "Deduction" || c.code === "SAL"));
   const oneOffs = (d.entries || []).filter(x => String(x.fields.PayPeriodKey) === String(pKey) && (x.fields.EntryType === "Allowance" || x.fields.EntryType === "Deduction"));
   const byCode = payCodesByCode();
-  const oneOffRows = oneOffs.map(x => `<tr><td>${esc(x.fields.Title)}</td><td>${esc(empName(x.fields.Title))}</td><td><b>${esc(x.fields.Code)}</b> ${esc((byCode[String(x.fields.Code).toUpperCase()]||{}).description || "")}</td><td>${esc(x.fields.EntryType)}</td><td class="hrs">${x.fields.Amount ? fmtK(x.fields.Amount) : x.fields.Hours ? `${Number(x.fields.Hours).toFixed(2)} h` : "0.00"}</td><td>${esc(x.fields.Note||"")}${x.fields.FromDate && String(x.fields.Code).toUpperCase() === "SAL" ? ` (worked ${esc(fmtDateDMY(x.fields.FromDate))})` : ""}</td><td><button class="admin-toggle deactivate ent-del" data-id="${esc(x.id)}"${dis}>Remove</button></td></tr>`).join("");
+  const oneOffRows = oneOffs.map(x => `<tr><td>${esc(x.fields.Title)}</td><td>${esc(empName(x.fields.Title))}</td><td><b>${esc(x.fields.Code)}</b> ${esc((byCode[String(x.fields.Code).toUpperCase()]||{}).description || "")}</td><td>${esc(x.fields.EntryType)}</td><td class="hrs">${x.fields.Amount ? fmtK(x.fields.Amount) : x.fields.Hours ? `${Number(x.fields.Hours).toFixed(2)} h` : "0.00"}</td><td>${esc(x.fields.Note||"")}${x.fields.FromDate && String(x.fields.Code).toUpperCase() === "SAL" ? ` (for ${esc(fmtDateDMY(x.fields.FromDate))}${x.fields.ToDate && String(x.fields.ToDate).slice(0,10) !== String(x.fields.FromDate).slice(0,10) ? " – " + esc(fmtDateDMY(x.fields.ToDate)) : ""})` : ""}</td><td><button class="admin-toggle deactivate ent-del" data-id="${esc(x.id)}"${dis}>Remove</button></td></tr>`).join("");
   const empOptions = emps.map(e => `<option value="${esc(e.fields.EmployeeNumber)}">${esc(e.fields.EmployeeNumber)} — ${esc(e.fields.Title||"")}</option>`).join("");
 
   // C. Leave taken
@@ -1128,13 +1146,14 @@ function renderPayrollEntriesBody(){
     </div>
     <div class="panel" style="margin-bottom:16px;">
       <h3><span>&#10133;</span>One-off allowances and deductions</h3>
-      <div class="panel-sub">For this pay only. Regular amounts go on Employee Pay instead.</div>
+      <div class="panel-sub">For this pay only. Regular amounts go on Employee Pay instead. For pay in advance, use SAL with the first and last day it covers, and include the public holidays between them in the hours: the next pay won't pay those again.</div>
       <table style="margin-top:8px;"><thead><tr><th>Employee #</th><th>Name</th><th>Code</th><th>Type</th><th>K</th><th>Note</th><th></th></tr></thead><tbody>${oneOffRows || '<tr><td colspan="7">None.</td></tr>'}</tbody></table>
       <div class="admin-form" style="margin-top:10px;">
         ${epField("Employee", `<select id="entOneEmp">${empOptions}</select>`)}
-        ${epField("Code", `<select id="entOneCode">${codes.map(c => `<option value="${esc(c.code)}">${esc(c.code)} — ${esc(c.type === "Salary" ? "Hours from an earlier pay (enter the hours and the day worked)" : c.description)}</option>`).join("")}</select>`)}
+        ${epField("Code", `<select id="entOneCode">${codes.map(c => `<option value="${esc(c.code)}">${esc(c.code)} — ${esc(c.type === "Salary" ? "Hours from another pay, earlier or in advance (enter the hours and the days)" : c.description)}</option>`).join("")}</select>`)}
         ${epField("K", epInput("entOneAmt", "", "number", 'step="0.01" min="0"'), "or hours, for SAL")}
-        ${epField("Day worked", epInput("entOneDay", "", "date"), "SAL only")}
+        ${epField("First day", epInput("entOneDay", "", "date"), "SAL only")}
+        ${epField("Last day", epInput("entOneLast", "", "date"), "SAL only, if more than one day")}
         ${epField("Note", epInput("entOneNote", ""))}
         <div><button class="admin-submit" id="entOneAdd"${dis}>+ Add</button></div>
       </div>
@@ -1199,10 +1218,12 @@ function wirePayrollEntries(pg, period, d, holidays){
     if(!num || !c){ reportRowMsg(msg, "Choose an Employee and a pay code.", true); return; }
     if(!(amt > 0)){ reportRowMsg(msg, c.type === "Salary" ? "Enter the hours." : "Enter the amount.", true); return; }
     const dayWorked = document.getElementById("entOneDay").value;
-    if(c.type === "Salary" && !dayWorked){ reportRowMsg(msg, "Enter the day the hours were worked.", true); return; }
+    const lastDay = document.getElementById("entOneLast").value || dayWorked;
+    if(c.type === "Salary" && !dayWorked){ reportRowMsg(msg, "Enter the first day the hours are for.", true); return; }
+    if(c.type === "Salary" && lastDay < dayWorked){ reportRowMsg(msg, "The last day is before the first day.", true); return; }
     try{
       await graphCreateItem(L.entries, Object.assign(base(num), c.type === "Salary"
-        ? { EntryType: "Allowance", Code: code, Hours: amt, FromDate: dayWorked, ToDate: dayWorked, Note: document.getElementById("entOneNote").value.trim() }
+        ? { EntryType: "Allowance", Code: code, Hours: amt, FromDate: dayWorked, ToDate: lastDay, Note: document.getElementById("entOneNote").value.trim() }
         : { EntryType: c.type === "Allowance" ? "Allowance" : "Deduction", Code: code, Amount: amt,
         FromDate: start, ToDate: end, Note: document.getElementById("entOneNote").value.trim() }));
       await reload();
