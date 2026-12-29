@@ -518,6 +518,23 @@
   .admin-submit{font-size:12px;border:none;border-radius:7px;padding:9px 16px;cursor:pointer;background:var(--brass-wash);color:var(--brass-deep);font-weight:700;}
   .admin-submit:hover{background:var(--brass-light);color:#fff8e8;}
 
+  /* ---------- "add an entry" box under a table (Payroll > Entries) ---------- */
+  .ent-add{margin-top:14px;padding:12px 14px 14px;background:var(--surface-card-2);border:1px solid var(--hairline);border-radius:10px;}
+  .ent-add-h{font-size:12.5px;font-weight:700;color:var(--ink-primary);margin-bottom:10px;}
+  .ent-add-row{display:flex;flex-wrap:wrap;gap:12px 14px;align-items:flex-end;}
+  .ent-add-row .filter-field{flex:0 1 150px;min-width:0;}
+  .ent-add-row .filter-field:has(select){flex:1 1 220px;max-width:320px;}
+  .ent-add-row .filter-field:has(input[type="number"]){flex-basis:110px;}
+  .ent-add-row .filter-field:has(input[type="text"]){flex:1 1 180px;max-width:420px;}
+  .ent-add-row .filter-field[hidden]{display:none;}
+  .ent-add-row input, .ent-add-row select{
+    width:100%;min-width:0;height:34px;box-sizing:border-box;font-family:inherit;background:var(--surface-card);
+  }
+  .ent-add-row .admin-submit{height:34px;padding:0 18px;white-space:nowrap;background:var(--brass);color:#fff8e8;}
+  .ent-add-row .admin-submit:hover{background:var(--brass-deep);}
+  .ent-add-row .admin-submit:disabled{opacity:.5;cursor:not-allowed;}
+  .ent-add .pay-note:not(:empty){margin-top:10px;}
+
   /* ---------- click-to-edit rows (Employees roster) ---------- */
   .emp-row{cursor:pointer;transition:background .12s ease;}
   .emp-row:hover{background:var(--surface-card-2);}
