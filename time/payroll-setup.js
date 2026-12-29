@@ -412,6 +412,25 @@
       else notes.push(`Maternity leave: ${m.used} of ${MATERNITY.days} paid days used up to this pay.`);
       if (m.oneOffs.length) tooMany.push(`${m.oneOffs.length} MATL one-off allowance${m.oneOffs.length === 1 ? " isn't" : "s aren't"} counted in the maternity leave days. Check the same days aren't paid twice`);
     }
+    // Hourly staff: more days than the dates hold would be taxed in too few
+    // fortnights, and other paid leave on the same days would be paid twice.
+    if (!salaried && maternity.length && !problems.length) {
+      const datesOf = f => entryDates(f, ctx.workDays, allHolidays);
+      for (const f of maternity) {
+        const n = datesOf(f).length;
+        if (num(f.Days) > n) tooMany.push(`Maternity leave of ${num(f.Days)} days is dated ${day(f.FromDate)} to ${day(f.ToDate)}, which has only ${n} working day${n === 1 ? "" : "s"}. Correct the dates or the days, or the tax will be wrong`);
+      }
+    }
+    if (!salaried) {
+      const now = (ctx.entries || []).map(en => en.fields || en), all = upToNow.map(en => en.fields || en).filter(f => isLeave(f) && up(f.Code) !== "LWOP" && num(f.Days) > 0);
+      const twice = new Set();
+      all.forEach((f, i) => all.slice(i + 1).forEach(g => {
+        if (!(isMaternity(f) || isMaternity(g)) || !(now.includes(f) || now.includes(g))) return;
+        const other = new Set(entryDates(g, ctx.workDays, allHolidays));
+        entryDates(f, ctx.workDays, allHolidays).filter(d => other.has(d)).forEach(d => twice.add(d));
+      }));
+      if (twice.size) tooMany.push(`${twice.size} day${twice.size === 1 ? " has" : "s have"} maternity leave and another paid leave entry. Check they aren't paid twice`);
+    }
     const onMaternity = d => upToNow.some(en => { const f = en.fields || en; return isMaternity(f) && day(f.FromDate || "") <= d && d <= day(f.ToDate || ""); });
 
     const holidays = ctx.holidays || [];

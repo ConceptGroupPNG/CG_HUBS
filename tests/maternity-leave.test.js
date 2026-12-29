@@ -66,3 +66,18 @@ test("salaried: the salary carries on, with nothing added", () => {
   const o = { paidBy: "Salary" }, f = { AnnualSalary: 52000 };
   assert.equal(pay(P(0), [MATL(30, P(0)[0], day(P(2)[1], -2))], o, f).result.net, pay(P(0), [], o, f).result.net);
 });
+
+test("a warning when the days don't fit the dates", () => {
+  const w = (e, o) => pay(P(0), [e], o).result.warnings.join();
+  assert.match(w(MATL(30, P(0)[0], day(P(0)[1], -2))), /30 days is dated 2027-02-08 to 2027-02-19, which has only 10 working days/);
+  assert.equal(w(MATL(30, P(0)[0], day(P(2)[1], -2))), ""); assert.equal(w(MATL(9.5, P(0)[0], day(P(0)[1], -2))), "");
+});
+
+test("a warning when other paid leave is entered for the same days, in this pay or an earlier one", () => {
+  const REC = (code, n) => ({ fields: { EntryType: "Leave", Code: code, Days: 10, FromDate: P(n)[0], ToDate: day(P(n)[1], -2) } }), all = [MATL(30, P(0)[0], day(P(2)[1], -2))];
+  assert.match(pay(P(0), [each[0], REC("REC", 0)]).result.warnings.join(), /10 days have maternity leave and another paid leave entry/);
+  assert.match(pay(P(1), [REC("SLFP", 1)], { earlierEntries: all }).result.warnings.join(), /10 days have maternity leave/);
+  assert.match(pay(P(1), [each[1]], { earlierEntries: all }).result.warnings.join(), /10 days have maternity leave/);
+  assert.equal(pay(P(1), [REC("LWOP", 1)], { earlierEntries: all }).result.warnings.length, 0);
+  assert.equal(pay(P(3), [REC("REC", 3)], { earlierEntries: all }).result.warnings.length, 0);
+});
