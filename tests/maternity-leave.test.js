@@ -81,3 +81,13 @@ test("a warning when other paid leave is entered for the same days, in this pay 
   assert.equal(pay(P(1), [REC("LWOP", 1)], { earlierEntries: all }).result.warnings.length, 0);
   assert.equal(pay(P(3), [REC("REC", 3)], { earlierEntries: all }).result.warnings.length, 0);
 });
+
+test("the days and dates are checked for all paid leave", () => {
+  const w = (Code, Days, from, to, o) => pay(P(0), [{ fields: { EntryType: "Leave", Code, Days, FromDate: from, ToDate: to } }], o).result.warnings.join(), a = P(0)[0], z = day(P(0)[1], -2);
+  for (const [code, name] of [["REC", "Recreation leave"], ["SLFP", "Sick leave full pay"], ["LSL", "Long service leave"], ["TOIL", "Time off in lieu"]]) {
+    assert.match(w(code, 30, a, z), new RegExp(`${name} of 30 days is dated 2027-02-08 to 2027-02-19, which has only 10 working days`)); assert.equal(w(code, 10, a, z), "");
+  }
+  assert.equal(w("REC", 12, a, day(a, 13), { workDays: [1, 2, 3, 4, 5, 6] }), "", "the person's own work days count"); assert.match(w("REC", 10, a, z, { allHolidays: [a] }), /only 9 working days/);
+  assert.equal(w("REC", 2.11, a, day(a, 1)), "", "hours turned into days"); assert.equal(w("REC", 30), "", "no dates, nothing to check"); assert.equal(w("LWOP", 30, a, z), "");
+  assert.equal(pay(P(0), [{ fields: { EntryType: "Leave", Code: "REC", Days: 30, FromDate: a, ToDate: z } }], { paidBy: "Salary" }, { AnnualSalary: 52000 }).result.warnings.join(), "");
+});

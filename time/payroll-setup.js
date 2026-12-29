@@ -216,6 +216,8 @@
     TOIL: { label: "Time off in lieu",  perYear: 0,  unit: "hours" },
   };
   const LEAVE_TAKEN_CODES = ["REC", "SLFP", "LSL", "TOIL", "MATL", "LWOP"];
+  // Paid leave, as it is called on a pay.
+  const LEAVE_NAMES = { REC: "Recreation leave", SLFP: "Sick leave full pay", LSL: "Long service leave", TOIL: "Time off in lieu", MATL: "Maternity leave" };
 
   // Maternity leave (MATL): 30 paid working days for each birth, Monday to
   // Friday whatever the Shift. It doesn't build up, so it has no balance on
@@ -414,11 +416,11 @@
     }
     // Hourly staff: more days than the dates hold would be taxed in too few
     // fortnights, and other paid leave on the same days would be paid twice.
-    if (!salaried && maternity.length && !problems.length) {
-      const datesOf = f => entryDates(f, ctx.workDays, allHolidays);
-      for (const f of maternity) {
-        const n = datesOf(f).length;
-        if (num(f.Days) > n) tooMany.push(`Maternity leave of ${num(f.Days)} days is dated ${day(f.FromDate)} to ${day(f.ToDate)}, which has only ${n} working day${n === 1 ? "" : "s"}. Correct the dates or the days, or the tax will be wrong`);
+    // Under half a day over is left alone: hours turned into days don't always come out even.
+    if (!salaried && !problems.length) {
+      for (const f of (ctx.entries || []).map(en => en.fields || en).filter(x => isLeave(x) && up(x.Code) !== "LWOP" && day(x.FromDate || x.ToDate || ""))) {
+        const n = entryDates(f, ctx.workDays, allHolidays).length;
+        if (num(f.Days) - n >= 0.5) tooMany.push(`${LEAVE_NAMES[up(f.Code)]} of ${num(f.Days)} days is dated ${day(f.FromDate || f.ToDate)} to ${day(f.ToDate || f.FromDate)}, which has only ${n} working day${n === 1 ? "" : "s"}. Correct the dates or the days, or the tax will be wrong`);
       }
     }
     if (!salaried) {
@@ -459,7 +461,7 @@
     for (const lv of leave) {
       if (lv.code === "LWOP") { if (salaried) unpaidDays += lv.days; continue; }
       if (salaried || !(lv.days > 0)) continue;
-      const label = { REC: "Recreation leave", SLFP: "Sick leave full pay", LSL: "Long service leave", TOIL: "Time off in lieu", MATL: "Maternity leave" }[lv.code];
+      const label = LEAVE_NAMES[lv.code];
       e.allowances.push({ code: lv.code, label: `${label} ${lv.days} d x ${hpd} h`, amount: r2(lv.days * hpd * e.hourlyRate), taxable: true, cash: true, superable: true });
     }
 
