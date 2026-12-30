@@ -17,7 +17,8 @@ const PAY_ENGINE = window.PNGPayroll;
 // ---------- data -----------------------------------------------------
 let payCodesItems = null;        // CG_PayCodes items; null = not loaded
 let payCodesError = "";          // why they couldn't be loaded
-const payGroupPayData = {};      // PG -> { state: "ok"|"denied"|"missing"|"error", message, pay, items, loans, entries, leave, extrasMissing }
+let payCodesReadAt = null, payCodesKept = false;   // kept = the last read got no answer, so these are from before
+const payGroupPayData = {};      // PG -> { state: "ok"|"denied"|"missing"|"error", message, pay, items, loans, entries, leave, extrasMissing, readAt, kept }
 
 function fmtK(n){
   const v = Number(n) || 0;
@@ -28,32 +29,97 @@ function payCodesByCode(){ return Object.fromEntries(payCodeObjects().map(c => [
 
 async function loadPayCodes(force){
   if(payCodesItems && !force) return;
-  try{ payCodesItems = await fetchAllListItems(PayrollSetup.CODES_LIST); payCodesError = ""; }
-  catch(err){ payCodesItems = null; payCodesError = /error 404|itemNotFound/i.test(err.message) ? "missing" : err.message; }
+  try{
+    payCodesItems = await fetchAllListItems(PayrollSetup.CODES_LIST);
+    payCodesError = ""; payCodesReadAt = new Date(); payCodesKept = false;
+  }catch(err){
+    if(isNoAnswer(err) && payCodesItems) payCodesKept = true;
+    else{ payCodesItems = null; payCodesKept = false; payCodesError = isNotThere(err) ? "missing" : err.message; }
+  }
+  renderPayKeptBar();
 }
 
 // A Pay Group's three pay lists. SharePoint decides who can read them:
 // a 403 means this person isn't the Pay Group's Pay Master, an approver
-// or a payroll admin; a 404 means the set-up script hasn't been run.
+// or a payroll admin; a 404 means the set-up script hasn't been run. No
+// answer at all (see isNoAnswer) keeps the pay that was read before, marked
+// as kept: it can be looked at, but not saved to until it is read again.
 async function loadPayGroupPayData(pg, force){
   if(!pg) return null;
   if(payGroupPayData[pg] && payGroupPayData[pg].state === "ok" && !force) return payGroupPayData[pg];
   const L = PayrollSetup.listsFor(pg);
   try{
-    const [pay, items, loans] = await Promise.all([fetchAllListItems(L.employees), fetchAllListItems(L.items), fetchAllListItems(L.loans)]);
+    // Every list is waited for, so a "not allowed" on one is never missed
+    // because another got no answer first.
+    const all = async reads => {
+      const done = await Promise.allSettled(reads);
+      const errs = done.filter(x => x.status === "rejected").map(x => x.reason);
+      if(errs.length) throw errs.find(isNotAllowed) || errs.find(isNotThere) || errs[0];
+      return done.map(x => x.value);
+    };
+    const [pay, items, loans] = await all([fetchAllListItems(L.employees), fetchAllListItems(L.items), fetchAllListItems(L.loans)]);
     // Entries and Leave came later (PR D): a Pay Group set up before then
     // works without them until the set-up script is run again.
     let extrasMissing = false;
-    const extra = name => fetchAllListItems(name).catch(err => { if(/error 404|itemNotFound/i.test(err.message || "")){ extrasMissing = true; return []; } throw err; });
-    const [entries, leave] = await Promise.all([extra(L.entries), extra(L.leave)]);
-    payGroupPayData[pg] = { state: "ok", pay, items, loans, entries, leave, extrasMissing };
+    const extra = name => fetchAllListItems(name).catch(err => { if(isNotThere(err)){ extrasMissing = true; return []; } throw err; });
+    const [entries, leave] = await all([extra(L.entries), extra(L.leave)]);
+    payGroupPayData[pg] = { state: "ok", pay, items, loans, entries, leave, extrasMissing, readAt: new Date(), kept: false };
   }catch(err){
-    const m = err.message || String(err);
-    payGroupPayData[pg] = /error 403|accessDenied/i.test(m) ? { state: "denied" }
-      : /error 404|itemNotFound/i.test(m) ? { state: "missing" } : { state: "error", message: m };
+    const before = payGroupPayData[pg];
+    if(isNoAnswer(err) && before && before.state === "ok") before.kept = true;
+    else payGroupPayData[pg] = isNotAllowed(err) ? { state: "denied" }
+      : isNotThere(err) ? { state: "missing" } : { state: "error", message: err.message || String(err) };
   }
+  renderPayKeptBar();
   return payGroupPayData[pg];
 }
+
+// ---------- pay kept from an earlier read ----------------------------
+const paySavedAt = {};           // "CS" or "" (pay codes) -> when CG Time last saved to it
+const payListOwner = listName => { const m = /^CG_Pay_([A-Z0-9]+)_[A-Za-z]+$/.exec(listName); return m ? m[1] : ""; };
+const payListCode = pg => payListOwner(PayrollSetup.listsFor(pg).employees);
+const keptPayGroups = () => Object.keys(payGroupPayData).filter(pg => payGroupPayData[pg].kept);
+const keptPayFor = owner => keptPayGroups().find(pg => payListCode(pg) === owner);
+
+// Called before every save (graphCreateItem and so on). What is on screen may
+// be out of date, so saving over it could undo or double someone's change.
+function refuseIfPayKept(listName){
+  if(!PayrollSetup.isPayList(listName)) return;
+  const owner = payListOwner(listName), pg = owner && keptPayFor(owner);
+  if(pg || (!owner && payCodesKept)) throw new Error(`${pg ? pg + "'s pay on this page isn't" : "the pay codes on this page aren't"} the latest. Press Read again at the top of the page first.`);
+}
+function notePaySaved(listName){ if(PayrollSetup.isPayList(listName)) paySavedAt[payListOwner(listName)] = new Date(); }
+
+function payKeptMessage(){
+  const pgs = keptPayGroups();
+  if(!pgs.length && !payCodesKept) return "";
+  const parts = pgs.map(pg => `${pg}'s pay is shown as it was read at ${readTimeText(payGroupPayData[pg].readAt)}.`);
+  if(payCodesKept) parts.push(`${pgs.length ? "The pay" : "Pay"} codes are shown as they were read at ${readTimeText(payCodesReadAt)}.`);
+  const unseen = pgs.filter(pg => paySavedAt[payListCode(pg)] > payGroupPayData[pg].readAt);
+  if(unseen.length) parts.push(`Your last save to ${unseen.join(", ")} went through but isn't shown yet, so don't enter it again.`);
+  if(payCodesKept && paySavedAt[""] > payCodesReadAt) parts.push("Your last pay code change went through but isn't shown yet.");
+  const one = pgs.length + (payCodesKept ? 1 : 0) === 1 && !payCodesKept;
+  return `Not the latest. ${parts.join(" ")} You can look at ${one ? "it" : "them"}, but nothing can be saved there until ${one ? "it has" : "they have"} been read again. Don't close or reload this page.`;
+}
+function renderPayKeptBar(extra){
+  const bar = document.getElementById("payKeptBanner");
+  if(!bar) return;
+  const text = payKeptMessage();
+  bar.style.display = text ? "flex" : "none";
+  document.getElementById("payKeptText").textContent = text + (text && extra ? " " + extra : "");
+}
+async function readKeptPayAgain(){
+  const btn = document.getElementById("payKeptBtn");
+  btn.disabled = true; btn.textContent = "Reading…";
+  const count = () => keptPayGroups().length + (payCodesKept ? 1 : 0), before = count();
+  try{
+    await Promise.all([payCodesKept ? loadPayCodes(true) : null, ...keptPayGroups().map(pg => loadPayGroupPayData(pg, true))]);
+  }finally{ btn.disabled = false; btn.textContent = "Read again"; }
+  renderPayKeptBar(`Still no answer from SharePoint at ${readTimeText(new Date())}.`);
+  // Redraw only if something new arrived, so nothing half-typed is lost for nothing.
+  if(count() < before && ["payroll", "settings"].includes(currentNavView)) VIEW_RENDERERS[currentNavView]();
+}
+document.getElementById("payKeptBtn").addEventListener("click", readKeptPayAgain);
 
 function payGroupAccessHtml(pg, d){
   if(!d) return "";
@@ -615,6 +681,9 @@ async function runPayImport(){
   const pg = payImport.pg, p = payImport.plan, L = PayrollSetup.listsFor(pg);
   const msg = document.getElementById("piMsg");
   const c = p.counts;
+  // Checked before the first step, so new Employees aren't added on their own.
+  try{ refuseIfPayKept(L.employees); refuseIfPayKept(PayrollSetup.CODES_LIST); }
+  catch(err){ reportRowMsg(msg, `Couldn't import — ${err.message}`, true); return; }
   const ok = await cgConfirm(
     `Import into ${pg} from ${payImport.fileName}:\n\n` +
     (p.employees.length ? `• add ${p.employees.length} Employee${p.employees.length === 1 ? "" : "s"} to CG Time\n` : "") +
@@ -649,7 +718,8 @@ async function runPayImport(){
   }catch(err){
     payImport.result = { error: true, text: `Stopped after ${done} of ${steps.length} — ${err.message}. What was saved stays saved: fix the problem and import the same file again to finish.` };
   }
-  allEmployees = await fetchAllListItems("CG_Employees");
+  try{ allEmployees = await fetchAllListItems("CG_Employees"); }
+  catch(err){ console.warn("CG_Employees couldn't be read again after the import.", err); }
   await loadPayGroupPayData(pg, true);
   payImport.busy = false;
   renderEmployeePayBody();
