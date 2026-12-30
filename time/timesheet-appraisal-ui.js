@@ -20,7 +20,10 @@ let payAppraisalRun = null;           // { key, state: "checking"|"asking"|"done
 
 async function loadPayAppraisals(){
   try{ allPayAppraisals = await fetchAllListItems(APPRAISAL_LIST); }
-  catch(err){ console.warn(`${APPRAISAL_LIST} not available yet.`, err); allPayAppraisals = null; }
+  catch(err){
+    if(isNoAnswer(err) && allPayAppraisals) return;   // no answer: keep what was read before
+    console.warn(`${APPRAISAL_LIST} not available yet.`, err); allPayAppraisals = null;
+  }
 }
 
 function appraisalApiUrl(){ const a = CG.app("time"); return (a && a.appraisalApi) || ""; }

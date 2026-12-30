@@ -324,6 +324,7 @@
     cursor:pointer;
   }
   .session-banner-btn:hover{ background:#fff; }
+  .kept-banner{ position:sticky; top:0; z-index:60; }
 
   /* tooltip */
   .tt{position:relative;}
@@ -437,7 +438,7 @@
   }
 
   @media print{
-    .sidebar, .topbar, .signout-link, .data-banner, .filter-bar, .print-btn, .subtabs{ display:none !important; }
+    .sidebar, .topbar, .signout-link, .data-banner, .session-banner, .filter-bar, .print-btn, .subtabs{ display:none !important; }
     .main{ padding:0; }
     body{ background:#fff; }
     .panel, .ts-stat, .res-table-wrap{ box-shadow:none; border:1px solid #ccc; }
@@ -712,6 +713,11 @@
 <div id="sessionBanner" class="session-banner" style="display:none;">
   <span id="sessionBannerText">Your session has expired.</span>
   <button id="sessionBannerBtn" class="session-banner-btn" type="button">Sign in again</button>
+</div>
+<div id="noticeBanner" class="session-banner" style="display:none;"></div>
+<div id="payKeptBanner" class="session-banner kept-banner" role="status" style="display:none;">
+  <span id="payKeptText"></span>
+  <button id="payKeptBtn" class="session-banner-btn" type="button">Read again</button>
 </div>
 <div class="shell">
   <aside class="sidebar">
@@ -1129,12 +1135,21 @@ async function graphRequest(method, url, body){
   try{
     return await CG.graph(method, url, (method !== "GET" && body) ? body : undefined);
   }catch(e){
-    if(e.status === 401 && !e.body){
-      throw new Error("Your session has expired. Please sign in again to continue — use the banner at the top, or the Sign Out / sign back in link.");
-    }
-    throw new Error(`Graph ${method} error ${e.status}: ${e.body || e.message}`);
+    const err = e.status === 401 && !e.body
+      ? new Error("Your session has expired. Please sign in again to continue — use the banner at the top, or the Sign Out / sign back in link.")
+      : new Error(e.status ? `Graph ${method} error ${e.status}: ${e.body || e.message}` : `Couldn't reach SharePoint (${e.message})`);
+    err.status = e.status;   // none = the request never got a reply
+    throw err;
   }
 }
+
+// Why a read failed. "No answer" (internet down, signed out, SharePoint busy
+// or broken) says nothing about the list, so what was read before is kept.
+// Only a 404 means the list isn't there, and only a 403 that this account
+// isn't allowed to read it.
+function isNoAnswer(err){ const s = err && err.status; return !s || s === 401 || s === 429 || s >= 500; }
+function isNotThere(err){ return !!err && err.status === 404; }
+function isNotAllowed(err){ return !!err && err.status === 403; }
 
 async function graphGet(url){
   return graphRequest("GET", url);
@@ -1149,7 +1164,10 @@ function listItemsUrl(listName){
 }
 
 async function graphCreateItem(listName, fields){
-  return graphWrite("POST", listItemsUrl(listName), { fields });
+  refuseIfPayKept(listName);
+  const r = await graphWrite("POST", listItemsUrl(listName), { fields });
+  notePaySaved(listName);
+  return r;
 }
 
 function listItemFieldsUrl(listName, itemId){
@@ -1157,7 +1175,10 @@ function listItemFieldsUrl(listName, itemId){
 }
 
 async function graphUpdateItem(listName, itemId, fields){
-  return graphWrite("PATCH", listItemFieldsUrl(listName, itemId), fields);
+  refuseIfPayKept(listName);
+  const r = await graphWrite("PATCH", listItemFieldsUrl(listName, itemId), fields);
+  notePaySaved(listName);
+  return r;
 }
 
 function listItemUrl(listName, itemId){
@@ -1169,7 +1190,10 @@ function listItemUrl(listName, itemId){
 // which genuinely needs Delete, guarded so it's only ever used once an
 // item has nothing else pointing at it (see deleteLocation).
 async function graphDeleteItem(listName, itemId){
-  return graphWrite("DELETE", listItemUrl(listName, itemId));
+  refuseIfPayKept(listName);
+  const r = await graphWrite("DELETE", listItemUrl(listName, itemId));
+  notePaySaved(listName);
+  return r;
 }
 
 function siteIdForList(listName){
@@ -1245,14 +1269,14 @@ async function resolveTimeSiteId(){
 // _sourceHubLabel on each item so every existing consumer of those
 // two properties (Top Resources widget, the Resources page, Timesheets
 // header, etc.) needed no changes beyond this function.
-async function fetchAllResources(){
+async function fetchAllResources(hubs = allHubs){
   const items = await fetchAllListItems("CG_Resources");
   return items.map(item => {
     const homeHub = (item.fields.HomeHub || "").trim() || null;
     return {
       ...item,
       _sourceHub: homeHub,
-      _sourceHubLabel: homeHub ? hubLabelFor(homeHub) : "Unknown HUB",
+      _sourceHubLabel: homeHub ? hubLabelFor(homeHub, hubs) : "Unknown HUB",
     };
   });
 }
@@ -1302,10 +1326,10 @@ const DEFAULT_TIMEENTRIES_SOURCES = [
 // A row with IsActive:false or no TimeEntriesListName on file removes
 // that key instead of adding to it — including CSA_HUB itself, if
 // it's ever explicitly re-registered with different site details.
-function timeEntriesSources(){
+function timeEntriesSources(hubs = allHubs){
   const merged = new Map();
   DEFAULT_TIMEENTRIES_SOURCES.forEach(src => merged.set(src.hub, src));
-  allHubs.forEach(h => {
+  hubs.forEach(h => {
     const key = h.fields.Title;
     if(!key) return;
     const listName = (h.fields.TimeEntriesListName || "").trim();
@@ -1367,6 +1391,7 @@ async function slaEntryLabelsFor(siteId, items){
   });
   if(!needs) return null;
   const read = (list) => fetchListItemsFromSite(siteId, list).catch(err => {
+    if(isNoAnswer(err)) throw err;
     console.warn(`${list} unavailable — SLA time entries from it will show without a label.`, err);
     return [];
   });
@@ -1410,8 +1435,8 @@ function withSlaEntryLabel(item, labels, src){
   return { ...item, fields: { ...f, CSA: label, Source: f.Source || src.hub } };
 }
 
-async function fetchAllTimeEntries(){
-  const results = await Promise.all(timeEntriesSources().map(async src => {
+async function fetchAllTimeEntries(hubs = allHubs){
+  const results = await Promise.all(timeEntriesSources(hubs).map(async src => {
     try{
       const resolvedSiteId = await resolveSite(src.siteHost, src.sitePath);
       const items = await fetchListItemsFromSite(resolvedSiteId, src.listName);
@@ -1422,6 +1447,7 @@ async function fetchAllTimeEntries(){
         _sourceHub: src.hub, _sourceHubLabel: src.label, _sourceList: src.listName,
       }));
     }catch(err){
+      if(isNoAnswer(err)) throw err;   // not "unavailable", just unheard from
       console.warn(`TimeEntries source ${src.listName} (${src.hub}) unavailable — skipping.`, err);
       return [];
     }
@@ -1441,7 +1467,7 @@ let allHubs = [];
 let allPayGroups = [];
 // Public holidays, read-only from PSP HUB (see PUBLIC HOLIDAYS below).
 let allPublicHolidays = [];
-let publicHolidaysStatus = "loading"; // "loading" | "ok" | "unavailable"
+let publicHolidaysStatus = "loading"; // "loading" | "ok" | "unavailable" | "no-answer"
 let allPayPeriods = [];
 let allEmployees = [];
 let allEmployeeTimeRecords = [];
@@ -1496,53 +1522,75 @@ document.getElementById("refreshBtn").addEventListener("click", () => { refreshN
 document.getElementById("phoneSignoutBtn").addEventListener("click", () => document.getElementById("signoutBtn").click());
 const IS_PHONE_VIEW = document.documentElement.classList.contains("cg-phone");
 
+let lastRefreshAt = null;   // when everything below was last read, together
+
+// "10:30", or "29-12-2026 10:30" if it wasn't today.
+function readTimeText(d){
+  const t = String(d.getHours()).padStart(2,"0") + ":" + String(d.getMinutes()).padStart(2,"0");
+  return toDateStr(d) === todayStr() ? t : `${fmtDateDMY(toDateStr(d))} ${t}`;
+}
+
+// All or nothing: every list is read first, and the lists on
+// screen change only once all of them have arrived. If any gets no answer
+// the whole refresh fails and everything stays as it was. (An emptied time
+// records list would pay hourly staff nothing and save a day twice; an
+// emptied approvals list would unlock closed Pay Periods.)
 async function refreshAllData(){
   const banner = document.getElementById("dataBanner");
+  const notAllowed = [];
+  // A list that hasn't been created yet, or that this account can't read,
+  // must not stop CG Time opening - but one that can't be read is named.
+  const readList = (name, ifMissing = []) => fetchAllListItems(name).catch(err => {
+    if(isNotThere(err)){ console.warn(`${name} not available yet.`, err); return ifMissing; }
+    if(isNotAllowed(err)){ notAllowed.push(name); return ifMissing; }
+    throw err;
+  });
   try{
-    // Fetched first, and on its own — fetchAllResources() below needs allHubs
-    // populated to know which HUBs' Resources lists to pull from. CG_Hubs
-    // not existing yet (not created in SharePoint) is not fatal: fall back
-    // to the built-in default HUB list rather than breaking the dashboard.
-    allHubs = await fetchAllListItems("CG_Hubs").catch(err => {
-      console.warn("CG_Hubs list not available yet — falling back to the built-in HUB list.", err);
-      return [];
-    });
-
-    [allTimeEntries, allActiveEntities, allResources, allExceptions, allHubAssignments] = await Promise.all([
-      fetchAllTimeEntries(),
+    // Read first: the HUBs say which time entry lists to read. With none
+    // on file, CG Time uses its built-in HUB list.
+    const hubs = await readList("CG_Hubs");
+    const [timeEntries, activeEntities, resources, exceptions, hubAssignments,
+      payGroups, payPeriods, employees, timeRecords, shifts, clockLocations, locationAssignments,
+      approvals, holidays] = await Promise.all([
+      fetchAllTimeEntries(hubs),
       fetchAllListItems("CSA_ActiveEntities"),
-      fetchAllResources(),
+      fetchAllResources(hubs),
       fetchAllListItems("CG_ExceptionsQueue"),
-      fetchAllListItems("CG_ResourceHubAssignments")
+      fetchAllListItems("CG_ResourceHubAssignments"),
+      readList("CG_PayGroups"),
+      readList("CG_PayPeriods"),
+      readList("CG_Employees"),
+      readList("CG_EmployeeTimeRecords"),
+      readList("CG_Shifts"),
+      readList("CG_ClockLocations"),
+      readList("CG_EmployeeLocationAssignments"),
+      readList("CG_PayrollApprovals", null),
+      readPublicHolidays(),
     ]);
 
-    // CG_PayGroups / CG_PayPeriods / CG_Employees / CG_EmployeeTimeRecords
-    // are CG Time's own new lists for Employees (Internal), same "CG Time
-    // owns and writes to these" status as CG_Hubs. Each is fetched with its
-    // own fallback to an empty array so a list that hasn't been created in
-    // SharePoint yet (see the Employees setup script) doesn't take down the
-    // rest of the dashboard — the Employees/Pay Groups/Pay Periods/Payroll
-    // views each show their own "not set up yet" message in that case.
-    [allPayGroups, allPayPeriods, allEmployees, allEmployeeTimeRecords, allShifts, allClockLocations, allEmployeeLocationAssignments] = await Promise.all([
-      fetchAllListItems("CG_PayGroups").catch(err => { console.warn("CG_PayGroups not available yet.", err); return []; }),
-      fetchAllListItems("CG_PayPeriods").catch(err => { console.warn("CG_PayPeriods not available yet.", err); return []; }),
-      fetchAllListItems("CG_Employees").catch(err => { console.warn("CG_Employees not available yet.", err); return []; }),
-      fetchAllListItems("CG_EmployeeTimeRecords").catch(err => { console.warn("CG_EmployeeTimeRecords not available yet.", err); return []; }),
-      fetchAllListItems("CG_Shifts").catch(err => { console.warn("CG_Shifts not available yet.", err); return []; }),
-      // CG_ClockLocations / CG_EmployeeLocationAssignments back the new
-      // Locations tab (geofenced Clock In/Out sites for the separate CG
-      // Time Attendance App) — same "own list, may not exist yet" fallback.
-      fetchAllListItems("CG_ClockLocations").catch(err => { console.warn("CG_ClockLocations not available yet.", err); return []; }),
-      fetchAllListItems("CG_EmployeeLocationAssignments").catch(err => { console.warn("CG_EmployeeLocationAssignments not available yet.", err); return []; }),
-    ]);
-    allPayrollApprovals = await fetchAllListItems("CG_PayrollApprovals").catch(err => { console.warn("CG_PayrollApprovals not available yet.", err); return null; });
-    await loadPayAppraisals();   // timesheet appraisals - may not exist yet
-
+    // Everything has arrived: change it all in one go.
+    allHubs = hubs;
+    allTimeEntries = timeEntries; allActiveEntities = activeEntities; allResources = resources;
+    allExceptions = exceptions; allHubAssignments = hubAssignments;
+    allPayGroups = payGroups; allPayPeriods = payPeriods; allEmployees = employees;
+    allEmployeeTimeRecords = timeRecords; allShifts = shifts;
+    allClockLocations = clockLocations; allEmployeeLocationAssignments = locationAssignments;
+    allPayrollApprovals = approvals;
+    allPublicHolidays = holidays.list; publicHolidaysStatus = holidays.status;
+    lastRefreshAt = new Date();
     banner.style.display = "none";
+    showRefreshNotices(notAllowed);
+  }catch(err){
+    console.error(err);
+    banner.style.display = "block";
+    banner.textContent = lastRefreshAt
+      ? `Couldn't refresh. Everything is still shown as it was read at ${readTimeText(lastRefreshAt)}, so it may not be the latest. Press Refresh to try again. (${err.message})`
+      : "Couldn't load live data from SharePoint. Press Refresh to try again. (" + err.message + ")";
+    return;
+  }
 
-    // Public holidays come from PSP HUB; never allowed to stop CG Time opening.
-    await loadPublicHolidays();
-
+  try{
+    await loadPayAppraisals();   // timesheet appraisals - may not exist yet
     await loadSlaInternalTickets();
 
     // "Billable not set" exceptions are no longer raised — a blank Billable
@@ -1552,15 +1600,27 @@ async function refreshAllData(){
     if(lastAutoResolveCount > 0 || lastAutoSeedCount > 0){
       allExceptions = await fetchAllListItems("CG_ExceptionsQueue");
     }
+  }catch(err){ console.warn("Tidying up the Exceptions Queue didn't finish - it is tried again on the next refresh.", err); }
 
+  try{
     renderDashboard();
     // Redraw the page that's actually on screen with the fresh data.
     if(currentNavView !== "dashboard" && VIEW_RENDERERS[currentNavView]) VIEW_RENDERERS[currentNavView]();
   }catch(err){
     console.error(err);
     banner.style.display = "block";
-    banner.textContent = "Couldn't load live data from SharePoint — " + err.message;
+    banner.textContent = "Couldn't show the latest data — " + err.message;
   }
+}
+
+// Things that didn't stop the refresh but that people need to know.
+function showRefreshNotices(notAllowed){
+  const notes = [];
+  if(notAllowed.length) notes.push(`Your account can't read ${notAllowed.join(", ")}, so what depends on ${notAllowed.length === 1 ? "it" : "them"} is missing here. Ask your administrator for access.`);
+  if(publicHolidaysStatus === "no-answer") notes.push("Public holidays couldn't be read, so public holiday pay may be missing. Press Refresh before checking any pay.");
+  const el = document.getElementById("noticeBanner");
+  el.textContent = notes.join(" ");
+  el.style.display = notes.length ? "flex" : "none";
 }
 
 /* ---------- small helpers ---------- */
@@ -2524,8 +2584,8 @@ function hubKeys(){
   });
   return Array.from(merged.keys());
 }
-function hubLabelFor(hubKey){
-  const h = allHubs.find(x => x.fields.Title === hubKey);
+function hubLabelFor(hubKey, hubs = allHubs){
+  const h = hubs.find(x => x.fields.Title === hubKey);
   return h ? (h.fields.Label || h.fields.Title) : hubKey;
 }
 
@@ -2860,13 +2920,15 @@ async function toggleHubActive(itemId, nextActive){
 const PUBLIC_HOLIDAYS_LIST = "PSP_Public_Holidays";
 const DEFAULT_HOLIDAY_COUNTRY = "PNG";
 
-async function loadPublicHolidays(){
+// Returns { list, status } for refreshAllData to put in place. Holidays that
+// have been read once are never emptied by a later read that fails.
+async function readPublicHolidays(){
   try{
     const pspApp = CG.app("psp");
     const pspSitePath = (pspApp && pspApp.site) || "/sites/PSP_Test";
     const pspSiteId = await resolveSite(SITE_HOST, pspSitePath);
     const items = await fetchListItemsFromSite(pspSiteId, PUBLIC_HOLIDAYS_LIST);
-    allPublicHolidays = items.map(i => {
+    const list = items.map(i => {
       const f = i.fields || {};
       const raw = f.PH_Date || f.field_2 || null;
       const d = raw == null ? null : (typeof raw === "number" ? new Date((raw - 25569) * 86400000) : new Date(raw));
@@ -2877,11 +2939,13 @@ async function loadPublicHolidays(){
         name: (f.Holiday || f.field_1 || "Public Holiday").trim(),
       };
     }).filter(h => h.date);
-    publicHolidaysStatus = "ok";
+    return { list, status: "ok" };
   }catch(err){
-    console.warn("PSP HUB public holidays not available to this account - carrying on without them.", err);
-    allPublicHolidays = [];
-    publicHolidaysStatus = "unavailable";
+    const readBefore = publicHolidaysStatus === "ok";
+    if(readBefore && isNoAnswer(err)) throw err;   // fails the whole refresh
+    console.warn(`PSP HUB public holidays couldn't be read - ${readBefore ? "keeping the ones already read" : "carrying on without them"}.`, err);
+    if(readBefore) return { list: allPublicHolidays, status: "ok" };
+    return { list: [], status: isNoAnswer(err) ? "no-answer" : "unavailable" };
   }
 }
 
@@ -6217,6 +6281,7 @@ function renderAttendanceBody(){
         <span class="att-legend-item"><span class="att-swatch att-absent"></span>Absent ${totalAbsent}</span>
         <span class="att-legend-item"><span class="att-swatch att-holiday"></span>Public Holiday</span>
       </div>
+      ${publicHolidaysStatus === "no-answer" ? `<div class="panel-sub" style="margin:10px 0 0;color:var(--status-warning);">Public holidays couldn't be read this time, so holidays may show as Absent. Press Refresh to try again.</div>` : ""}
       ${publicHolidaysStatus === "unavailable" ? `<div class="panel-sub" style="margin:10px 0 0;color:var(--status-warning);">Public holidays couldn't be read from PSP HUB with your account, so holidays may show as Absent. Ask your administrator for read access to the PSP_Public_Holidays list.</div>` : ""}
     </div>
     <div class="panel">
